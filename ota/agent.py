@@ -288,8 +288,10 @@ class OTAAgent:
             if new_release_dir.exists():
                 shutil.rmtree(new_release_dir)
             safe_extract_zip(zip_path, new_release_dir)
-            # Ensure VERSION file matches target_version
-            (new_release_dir / "VERSION").write_text(f"{target_version}\n", encoding="utf-8")
+            # Only create VERSION file if package did not provide one
+            version_file = new_release_dir / "VERSION"
+            if not version_file.is_file():
+                version_file.write_text(f"{target_version}\n", encoding="utf-8")
             self._link_shared_persistent_files(new_release_dir)
 
             # 4. RESTARTING (Atomic Symlink Switch)
