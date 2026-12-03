@@ -107,14 +107,15 @@ class LockerStateMachine:
         order_id = auth.order_id or 0
         logger.info("Package authorized for Locker %d", locker_id)
 
-        # 3. Unlock locker door (servo -> UNLOCKED)
+        # 3. Capture dynamic pre-deposit baseline, then unlock locker door (servo -> 90 deg)
+        before_cm = self.ultrasonic.capture_reference_baseline(locker_id)
         self.transition_to(SystemState.UNLOCKED_DEPOSIT)
         self.indicators.success_sound()
-        self.indicators.display_message(f"Locker {locker_id} Open", "Insert Parcel")
+        self.indicators.display_message(f"Locker {locker_id} Open", "Put & Press C")
         self.lock.unlock_door(locker_id)
 
-        # 4. Wait for door close & check occupancy via Ultrasonic Sensor
-        if not self.lock.wait_for_door_closed(locker_id):
+        # 4. Wait for close key 'C' (or door switch) & check differential occupancy (delta >= 1.0cm)
+        if not self.lock.wait_for_door_closed(locker_id, keypad=self.keypad):
             self.indicators.error_sound()
             self.indicators.display_message("Close Door", "Door not closed")
             self.transition_to(SystemState.ERROR)
@@ -123,7 +124,7 @@ class LockerStateMachine:
             return False
 
         self.indicators.display_message("Checking Locker", "Please wait...")
-        occupancy = self.ultrasonic.is_locker_occupied(locker_id)
+        occupancy = self.ultrasonic.is_locker_occupied(locker_id, reference_cm=before_cm)
         decision = verify_occupancy_integrity(occupancy)
 
         if decision.action != DepositAction.CONFIRM_SERVER_AND_LOCK:
@@ -203,9 +204,14 @@ class LockerStateMachine:
             self.keypad.reset_attempts()
             self.transition_to(SystemState.RETRIEVING)
             self.indicators.success_sound()
-            self.indicators.display_message(f"Locker {target_locker} Open", "Take Your Parcel")
+            self.indicators.display_message(f"Locker {target_locker} Open", "Take & Press C")
             self.lock.open_locker_door(target_locker)
-            time.sleep(2.0)
+            # Wait for user to take parcel, shut door and press 'C' (or 15s auto-lock)
+            self.keypad.wait_for_close_key(timeout=15.0, close_key="C")
+            self.lock.lock_door(target_locker)
+            self.indicators.display_message(f"Locker {target_locker} Lock", "Thank you!")
+            self.ultrasonic.capture_reference_baseline(target_locker)
+            time.sleep(1.5)
             self.transition_to(SystemState.IDLE)
             return True
         else:
@@ -217,30 +223,68 @@ class LockerStateMachine:
             self.transition_to(SystemState.IDLE)
             return False
 
-    def handle_face_pickup(self, account_id=None):
-        """Open the server-authorized compartment after five-angle verification."""
+    def handle_face_pickup(self, account_id: Optional[int] = None):
+        """Open the server-authorized compartment after single-look 1:N Face ID verification."""
         if self.keypad.is_locked_out():
+            remain = self.keypad.get_remaining_lockout_seconds()
+            self.indicators.error_sound()
+            self.indicators.display_message("Locked Out", f"Wait {remain}s")
             return False
-        self.indicators.display_message("Enter account ID", "# to confirm")
-        if account_id is None:
-            account_id = self.keypad.get_pin_input(max_digits=10)
-        if not account_id or not account_id.isascii() or not account_id.isdigit() or len(account_id) > 10:
-            return False
+
+        resolved_user_id: Optional[int] = None
+        if account_id is not None and str(account_id).strip():
+            raw_id = str(account_id).strip()
+            if not raw_id.isascii() or not raw_id.isdigit() or len(raw_id) > 10:
+                return False
+            resolved_user_id = int(raw_id)
+
+        self.transition_to(SystemState.VERIFYING)
         try:
             from edge.core.face_pickup import verify_pickup
 
-            result = verify_pickup(self.api_client, int(account_id), self.indicators)
+            result = verify_pickup(self.api_client, resolved_user_id, self.indicators)
             if result.valid and result.locker_number is not None:
                 self.keypad.reset_attempts()
-                return bool(self.lock.open_locker_door(result.locker_number))
-        except (ImportError, KeyError, RuntimeError, OSError, ValueError) as exc:
+                self.transition_to(SystemState.RETRIEVING)
+                locker_num = result.locker_number
+                opened = bool(self.lock.open_locker_door(locker_num))
+                if opened:
+                    self.indicators.success_sound()
+                    self.indicators.display_message(f"Locker {locker_num} Open", "Take & Press C")
+                    self.keypad.wait_for_close_key(timeout=15.0, close_key="C")
+                    self.lock.lock_door(locker_num)
+                    self.indicators.display_message(f"Locker {locker_num} Lock", "Thank you!")
+                    self.ultrasonic.capture_reference_baseline(locker_num)
+                    time.sleep(1.5)
+                self.transition_to(SystemState.IDLE)
+                return opened
+            logger.info("Face pickup rejected by server: %s", result.message)
+        except (ImportError, KeyError, RuntimeError, OSError, TimeoutError, ValueError) as exc:
             logger.warning("Face pickup failed: %s", exc)
         self.keypad.record_failed_attempt()
         self.indicators.error_sound()
         self.indicators.display_message("Face ID failed", "Try again")
+        self.transition_to(SystemState.ERROR)
+        time.sleep(1.5)
+        self.transition_to(SystemState.IDLE)
         return False
+
+    def handle_manual_close(self) -> bool:
+        """Triggered by key 'C' (S12) in IDLE: locks all currently open lockers back to 0 deg."""
+        closed = self.lock.lock_all_open_doors()
+        if closed:
+            for lid in closed:
+                self.ultrasonic.capture_reference_baseline(lid)
+            self.indicators.success_sound()
+            self.indicators.display_message("Locker Closed", f"Locked: {','.join(map(str, closed))}")
+            logger.info("Manual close ('C'): locked open locker(s) %s", closed)
+        else:
+            self.indicators.beep(duration=0.06, count=1)
+            self.indicators.display_message("All Locked", "No open door")
+        time.sleep(1.0)
+        return bool(closed)
 
     def reset_to_idle(self):
         """Displays ready state."""
         self.transition_to(SystemState.IDLE)
-        self.indicators.display_message("Smart Locker", "* Drop # OTP D Face")
+        self.indicators.display_message("Smart Locker", "*In #OTP C:Lock")

@@ -351,6 +351,34 @@ class FaceEnrollMultiAngleRequest(BaseModel):
     )
 
 
+class FacePickupRequest(BaseModel):
+    """Single-look 1:N (or optional 1:1 / multi-angle) facial pickup payload from Edge Pi."""
+    user_id: Optional[int] = Field(None, description="Optional claimed user_id; omit for automatic 1:N matching")
+    image: Optional[str] = Field(None, description="Single JPEG data URL captured at the locker camera")
+    angles: Optional[Dict[str, str]] = Field(
+        None,
+        description="Optional multi-angle mapping for backward compatibility",
+    )
+
+
+class FaceCheckAngleRequest(BaseModel):
+    """Single-frame pose validation payload sent from Web HUD during guided capture."""
+    pose: str = Field(..., description="Target pose: front, left, right, up, or down")
+    image: str = Field(..., description="JPEG data URL from camera frame")
+    neutral_pitch: Optional[float] = Field(None, description="Neutral pitch captured from the front pose")
+
+
+class FaceCheckAngleResponse(BaseModel):
+    """Real-time YuNet pose validation & mirrored nose HUD coordinates."""
+    valid: bool
+    pose: str
+    detected_pose: Optional[str] = None
+    neutral_pitch: Optional[float] = None
+    nose_x: Optional[float] = None
+    nose_y: Optional[float] = None
+    message: str
+
+
 class FaceEnrollResponse(BaseModel):
     """Status response after enrolling or toggling facial authentication."""
     success: bool

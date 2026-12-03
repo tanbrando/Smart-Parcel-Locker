@@ -36,6 +36,7 @@ SCAN_TIMEOUT_SECONDS: float = 12.0
 DEFAULT_CAMERA_MODE: str = "test" if MOCK_HARDWARE else "raspberry"
 CAMERA_MODE: str = os.getenv("CAMERA_MODE", DEFAULT_CAMERA_MODE).lower()
 USE_CSI_CAMERA: bool = os.getenv("USE_CSI_CAMERA", "true").lower() in ("true", "1", "yes")
+CAMERA_PREVIEW: bool = os.getenv("CAMERA_PREVIEW", "false").lower() in ("true", "1", "yes")
 
 # Default test image paths
 EDGE_DIR: str = os.path.dirname(os.path.abspath(__file__))
@@ -66,7 +67,19 @@ LOCKER_RELAY_PINS = LOCKER_SERVO_PINS
 SERVO_PWM_FREQUENCY: int = 50           # Standard 50Hz for RC servos (20ms period)
 SERVO_LOCKED_ANGLE: float = 0.0         # Angle when door is locked (0 degrees)
 SERVO_UNLOCKED_ANGLE: float = 90.0      # Angle when door is open (90 degrees)
+SERVO_STEP_DEG: float = float(os.getenv("SERVO_STEP_DEG", "2.0"))           # Smooth ramp step (degrees per tick)
+SERVO_STEP_DELAY_SEC: float = float(os.getenv("SERVO_STEP_DELAY_SEC", "0.025"))  # Delay per step (increase to slow door)
 DOOR_UNLOCK_DURATION_SEC: float = 4.0   # Duration to keep unlocked before returning to locked
+
+# Partial-hardware testing switches (useful before wiring all 4 compartments / sensors)
+# ACTIVE_LOCKER_IDS controls which locker servos are initialized on GPIO (default: 1,2,3,4)
+_raw_active_lockers = os.getenv("ACTIVE_LOCKER_IDS", "1,2,3,4")
+ACTIVE_LOCKER_IDS: List[int] = [
+    int(tok.strip()) for tok in _raw_active_lockers.split(",") if tok.strip().isdigit()
+] or [1, 2, 3, 4]
+
+# Set ENABLE_ULTRASONIC=false to simulate parcel presence (14cm) when HC-SR04 is not wired yet.
+ENABLE_ULTRASONIC: bool = os.getenv("ENABLE_ULTRASONIC", "true").lower() in ("true", "1", "yes")
 
 # Door Reed Switch / Limit Switch Sensor (Door closed detection)
 # Active LOW: Grounded when magnet contacts switch (door closed)
@@ -97,8 +110,8 @@ ULTRASONIC_ECHO_PINS: Dict[int, int] = {
 }
 
 # Ultrasonic calibration and threshold (cm)
-BASELINE_EMPTY_CM: float = float(os.getenv("BASELINE_EMPTY_CM", "35.0"))  # Empty locker height
-OCCUPIED_MARGIN_CM: float = float(os.getenv("OCCUPIED_MARGIN_CM", "5.0"))  # Margin to trigger occupied
+BASELINE_EMPTY_CM: float = float(os.getenv("BASELINE_EMPTY_CM", "35.0"))  # Fallback empty locker height
+OCCUPIED_MARGIN_CM: float = float(os.getenv("OCCUPIED_MARGIN_CM", "1.0"))  # Auto delta >= 1.0cm detects parcel
 MIN_FREE_DISTANCE_CM: float = float(os.getenv("MIN_FREE_DISTANCE_CM", "8.0"))  # Min clearance to allow batching
 ULTRASONIC_TIMEOUT_SEC: float = 0.03  # Max echo timeout (~5 meters roundtrip)
 ULTRASONIC_SAMPLE_COUNT: int = 5      # Number of samples for median filter
