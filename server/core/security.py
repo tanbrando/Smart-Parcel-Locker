@@ -1,5 +1,5 @@
 """
-Security, OTP Engine and Rate Limiter Module [Person 4].
+Security, OTP Engine and Rate Limiter Module.
 Generates cryptographically random numeric OTPs and enforces rate limiting on verification attempts.
 """
 import time

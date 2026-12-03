@@ -1,5 +1,5 @@
 """
-OCR and Text Parsing Utilities [Person 1 - Quốc].
+OCR and Text Parsing Utilities.
 Extracts tracking numbers, recipient details, and declared parcel weights
 from order screenshots (Shopee / TikTok) and waybill labels using PaddleOCR & Regex.
 """

@@ -1,7 +1,4 @@
-"""
-Telegram Router [Person 4].
-Provides status, webhook listener, and simulation endpoints for interactive Telegram bot testing.
-"""
+"""Telegram bot status, webhook and a simulator endpoint (lets the dashboard/tests drive the bot)."""
 import base64
 from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Body
@@ -11,7 +8,7 @@ from sqlalchemy.orm import Session
 from server.core.config import settings
 from server.db.session import get_db
 from server.db.models import User
-from server.services.telegram import process_simulated_command
+from server.services.telegram.handlers import process_simulated_command
 
 router = APIRouter(prefix="/telegram", tags=["Telegram Bot"])
 
@@ -41,10 +38,6 @@ def get_bot_status(db: Session = Depends(get_db)):
 
 @router.post("/simulate-command")
 def simulate_telegram_command(req: TelegramCommandSimulationRequest):
-    """
-    Simulates a Telegram user interaction (command or photo) without requiring a live Telegram bot.
-    Used by Web Dashboard, test suites, and team members (Persons 1, 2, 3).
-    """
     photo_bytes = None
     if req.photo_base64:
         try:
@@ -64,8 +57,7 @@ def simulate_telegram_command(req: TelegramCommandSimulationRequest):
 
 @router.post("/webhook")
 async def telegram_webhook(update: dict = Body(...)):
-    """Webhook listener for Telegram updates when deployed behind HTTPS."""
-    # Webhook handling can extract message/photo and delegate to process_simulated_command
+    """Text-command webhook for HTTPS deployments (polling is the default)."""
     msg = update.get("message", {})
     chat_id = msg.get("chat", {}).get("id")
     text = msg.get("text", "")

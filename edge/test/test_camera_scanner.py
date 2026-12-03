@@ -1,5 +1,5 @@
 """
-Script 2: Test & Run Parcel Locker Camera Scanner [Person 1 - Quốc].
+Script 2: Test & Run Parcel Locker Camera Scanner.
 - Mode 'test': Reads parcel waybill image from disk (default: edge/test/cameras/shopee.jpg).
 - Mode 'raspberry': Captures live video from Raspberry Pi CSI Camera (Picamera2 / GStreamer) or V4L2 camera.
 Uses pyzbar to extract tracking_number (mã vận đơn) and PaddleOCR to extract weight (khối lượng: 2,667g).

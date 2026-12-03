@@ -1,19 +1,17 @@
-version: '3.8'
-
 services:
   server:
     build:
-      context: ./server
-      dockerfile: Dockerfile
+      context: .
+      dockerfile: server/Dockerfile
     container_name: parcel_locker_server
     restart: unless-stopped
     ports:
       - "8000:8000"
+    env_file:
+      - path: server/.env
+        required: false
     environment:
-      - APP_ENV=development
-      - DATABASE_URL=sqlite:///./data/parcel_locker.db
-      - TELEGRAM_BOT_TOKEN=${TELEGRAM_BOT_TOKEN:-}
-      - TELEGRAM_CHAT_ID=${TELEGRAM_CHAT_ID:-}
+      DATABASE_URL: sqlite:////app/data/parcel_locker.db
     volumes:
       - ./server/data:/app/data
     healthcheck:
@@ -21,4 +19,3 @@ services:
       interval: 10s
       timeout: 5s
       retries: 3
-

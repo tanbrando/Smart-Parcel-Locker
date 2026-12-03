@@ -1,9 +1,4 @@
-"""
-Telegram Chatbot Service & Conflict Guard Tests [Person 4].
-Tests Account Rebinding Protection, MediaGroup/Album handling,
-utility commands (/orders, /check, /lockers, /profile, /unlink, /help),
-and direct parcel screenshot ingestion.
-"""
+"""Telegram bot logic: account (re)binding guards, album dedup, utility commands, screenshot ingestion."""
 import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
@@ -12,7 +7,8 @@ from sqlalchemy.pool import StaticPool
 from contracts.schemas import OrderStatus, LockerStatus
 from server.db.session import Base
 from server.db.models import User, Locker, Order
-from server.services.telegram_bot import process_simulated_command
+from server.services.telegram import handlers
+from server.services.telegram.handlers import process_simulated_command
 from server.routers import orders as orders_router
 
 test_engine = create_engine(
@@ -28,8 +24,8 @@ def setup_test_db(monkeypatch):
     Base.metadata.drop_all(bind=test_engine)
     Base.metadata.create_all(bind=test_engine)
 
-    # Monkeypatch SessionLocal in telegram_bot to use in-memory engine
-    monkeypatch.setattr("server.services.telegram_bot.SessionLocal", TestingSessionLocal)
+    monkeypatch.setattr(handlers, "SessionLocal", TestingSessionLocal)
+    handlers.PROCESSED_MEDIA_GROUPS.clear()
 
     db = TestingSessionLocal()
     # Seed User 1 (linked to chat 123456789)
@@ -41,9 +37,9 @@ def setup_test_db(monkeypatch):
     db.add_all([u1, u2, u3])
 
     # Seed Lockers
-    l1 = Locker(id=1, locker_number=1, current_weight=0, max_weight=5000, status=LockerStatus.EMPTY)
-    l2 = Locker(id=2, locker_number=2, current_weight=0, max_weight=5000, status=LockerStatus.EMPTY)
-    l3 = Locker(id=3, locker_number=3, current_weight=0, max_weight=5000, status=LockerStatus.EMPTY)
+    l1 = Locker(id=1, locker_number=1, status=LockerStatus.EMPTY)
+    l2 = Locker(id=2, locker_number=2, status=LockerStatus.EMPTY)
+    l3 = Locker(id=3, locker_number=3, status=LockerStatus.EMPTY)
     db.add_all([l1, l2, l3])
 
     db.commit()
@@ -165,7 +161,6 @@ def test_utility_commands_orders_check_lockers_profile():
         tracking_number="SPX_STORED_1",
         order_code="COD123",
         expected_weight=500,
-        actual_weight=490,
         otp_code="889900",
         status=OrderStatus.STORED,
     )
@@ -225,23 +220,24 @@ def test_admin_unlink_user_endpoint():
     db.close()
 
 
-def test_telegram_service_facade_and_templates():
-    from server.services.telegram import telegram_service, TelegramTemplates, notifier
+def test_templates_and_notifier_mock_mode(monkeypatch):
+    from server.services.telegram.notifier import TelegramNotifier
+    from server.services.telegram.templates import TelegramTemplates
+    from server.core.config import settings
 
-    # Verify templates
-    deposit_msg = TelegramTemplates.parcel_deposited("SPXVN999", 2, 600, "998877", 72)
+    deposit_msg = TelegramTemplates.parcel_deposited("SPXVN999", 2, "998877", 72)
     assert "SPXVN999" in deposit_msg
     assert "998877" in deposit_msg
-    assert "Số 2" in deposit_msg
 
-    collected_msg = TelegramTemplates.parcel_collected("SPXVN999", 2)
-    assert "NHẬN HÀNG THÀNH CÔNG" in collected_msg
+    assert "SPXVN999" in TelegramTemplates.parcel_collected("SPXVN999", 2)
 
-    # Verify telegram_service facade
-    assert telegram_service.templates is TelegramTemplates
-    assert telegram_service.notifier is notifier
-
-    # Verify notifier mock run
-    assert notifier.notify_parcel_deposited(None, "SPXVN999", 2, "998877", 600) is True
+    # Without a token the notifier only logs and reports success
+    monkeypatch.setattr(settings, "TELEGRAM_BOT_TOKEN", None)
+    notifier = TelegramNotifier()
+    assert notifier.notify_parcel_deposited(None, "SPXVN999", 2, "998877") is True
     assert notifier.notify_parcel_collected(None, "SPXVN999", 2) is True
 
+
+def test_command_dispatch_is_case_insensitive_and_rejects_unknown():
+    assert process_simulated_command(chat_id=123456789, text="/HELP")["success"] is True
+    assert process_simulated_command(chat_id=123456789, text="/unknown")["success"] is False

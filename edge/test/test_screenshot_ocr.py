@@ -1,5 +1,5 @@
 """
-Script 1: Test & Run Shopee Order Screenshot OCR Extraction [Person 1 - Quốc].
+Script 1: Test & Run Shopee Order Screenshot OCR Extraction.
 Uses PaddleOCR to extract:
 - tracking_number (Mã vận chuyển sau 'Thông tin vận chuyển' -> 'SPX Express: SPXVN06152353863A')
 - recipient_name (Tên người nhận sau 'Địa chỉ nhận hàng' -> 'Trần Hữu Quốc')

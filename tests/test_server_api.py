@@ -1,12 +1,5 @@
-"""
-Server API and Business Logic Tests [Person 4].
-Tests strict database schema, user recognition via telegram_chat_id,
-edge verification, deposit confirmation with anti-fraud weight check,
-and OTP rate-limiting / pickup lifecycle.
-"""
+"""Server routers and parcel business logic against an in-memory SQLite database."""
 import pytest
-import asyncio
-from unittest.mock import AsyncMock, MagicMock
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
@@ -23,6 +16,7 @@ from server.db.session import Base
 from server.db.models import Order, Locker, User
 from server.routers import orders, edge, lockers
 from server.core.security import otp_rate_limiter
+from server.services import parcel_service
 
 # In-memory SQLite engine for blazing-fast, isolated test execution
 test_engine = create_engine(
@@ -68,9 +62,9 @@ def init_test_db(session):
     session.add_all([u1, u2, admin])
 
     # Seed lockers
-    l1 = Locker(id=1, locker_number=1, current_weight=0, max_weight=5000, status=LockerStatus.EMPTY)
-    l2 = Locker(id=2, locker_number=2, current_weight=0, max_weight=5000, status=LockerStatus.EMPTY)
-    l3 = Locker(id=3, locker_number=3, current_weight=0, max_weight=5000, status=LockerStatus.EMPTY)
+    l1 = Locker(id=1, locker_number=1, status=LockerStatus.EMPTY)
+    l2 = Locker(id=2, locker_number=2, status=LockerStatus.EMPTY)
+    l3 = Locker(id=3, locker_number=3, status=LockerStatus.EMPTY)
     session.add_all([l1, l2, l3])
     session.commit()
 
@@ -83,6 +77,14 @@ def setup_db():
     db.close()
     otp_rate_limiter.reset()
     yield
+
+
+@pytest.fixture(autouse=True)
+def mute_telegram(monkeypatch):
+    sent = []
+    monkeypatch.setattr(parcel_service.notifier, "send_message", lambda *a, **k: sent.append(a) or True)
+    monkeypatch.setattr(parcel_service.notifier, "send_photo", lambda *a, **k: sent.append(a) or True)
+    return sent
 
 
 @pytest.fixture
@@ -112,8 +114,7 @@ def test_seed_data_initialization(db_session):
     assert len(lockers_list) == 3
     for l in lockers_list:
         assert l.status == LockerStatus.EMPTY
-        assert l.current_weight == 0
-        assert l.max_weight == 5000
+        assert l.empty_distance_cm == 35.0
 
 
 def test_register_screenshot_with_telegram_id(db_session):
@@ -202,30 +203,36 @@ def test_full_deposit_and_anti_fraud_lifecycle(db_session):
     v_res = edge.verify_package(PackageVerificationRequest(tracking_number="SPXVN048291048", ocr_weight=520), db=db_session)
     assert v_res.action == "UNLOCK_DOOR"
 
-    # Confirm Deposit with actual weight 495g (deviation = 25g <= 150g tolerance)
     dep_req = DepositConfirmationRequest(
         order_id=order.id,
         locker_number=1,
-        delta_weight=495,
+        distance_cm=20.0,
+        empty_distance_cm=35.0,
         image_base64="fake-base64-image",
     )
     dep_res = edge.confirm_deposit(dep_req, db=db_session)
     assert dep_res.success is True
     assert dep_res.status == OrderStatus.STORED
-    assert dep_res.weight_matched is True
-    assert dep_res.deviation_gram == 25
+    assert dep_res.parcel_detected is True
     otp = dep_res.otp_generated
     assert len(otp) == 6
 
     # Verify DB state
     db_session.refresh(order)
     assert order.status == OrderStatus.STORED
-    assert order.actual_weight == 495
+    assert order.measured_distance_cm == 20.0
     assert order.otp_code == otp
 
     locker = db_session.query(Locker).filter(Locker.locker_number == 1).first()
     assert locker.status == LockerStatus.OCCUPIED
-    assert locker.current_weight == 495
+    assert locker.current_distance_cm == 20.0
+    assert orders.get_order_by_id(order.id, db=db_session).locker_number == 1
+
+    # The same order cannot be confirmed twice
+    from fastapi import HTTPException
+    with pytest.raises(HTTPException) as again:
+        edge.confirm_deposit(dep_req, db=db_session)
+    assert again.value.status_code == 400
 
 
 def test_otp_rate_limiting_and_pickup(db_session):
@@ -235,8 +242,8 @@ def test_otp_rate_limiting_and_pickup(db_session):
     order = Order(
         user_id=user.id,
         tracking_number="SPXVN048291048",
+        locker_id=1,
         expected_weight=500,
-        actual_weight=500,
         otp_code="829104",
         otp_expires_at=datetime.now(timezone.utc) + timedelta(hours=72),
         status=OrderStatus.STORED,
@@ -274,46 +281,17 @@ def test_otp_rate_limiting_and_pickup(db_session):
     assert order.otp_code is None
 
 
-def test_dashboard_and_static_files():
-    from pathlib import Path
-    from server.main import (
-        REPO_ROOT,
-        serve_dashboard,
-        serve_lockers,
-        serve_orders,
-        serve_users,
-        serve_logs,
-        serve_simulator,
-    )
+def test_dashboard_pages_and_static_files():
+    from server.main import PAGES, WEB_DIR
 
-    # 1. Multi-Page HTML Route Functions
-    page_handlers = [
-        serve_dashboard,
-        serve_lockers,
-        serve_orders,
-        serve_users,
-        serve_logs,
-        serve_simulator,
-    ]
-    for handler in page_handlers:
-        res = handler()
-        assert Path(res.path).exists(), f"File {res.path} not found"
-        content = Path(res.path).read_text(encoding="utf-8")
-        assert "SmartLocker" in content, f"SmartLocker not in {res.path}"
+    for filename in PAGES.values():
+        page = WEB_DIR / filename
+        assert page.exists(), f"Missing page: {page}"
+        assert "SmartLocker" in page.read_text(encoding="utf-8")
 
-    # 2. Static CSS file
-    css_file = REPO_ROOT / "web" / "css" / "styles.css"
-    assert css_file.exists()
-    assert "--accent-yellow" in css_file.read_text(encoding="utf-8")
-
-    # 3. Static JS files
-    common_js = REPO_ROOT / "web" / "js" / "common.js"
-    assert common_js.exists()
-    assert "renderSharedSidebar" in common_js.read_text(encoding="utf-8")
-
-    app_js = REPO_ROOT / "web" / "js" / "app.js"
-    assert app_js.exists()
-    assert "fetchAllData" in app_js.read_text(encoding="utf-8")
+    assert "--accent-yellow" in (WEB_DIR / "css" / "styles.css").read_text(encoding="utf-8")
+    assert "AdminShell" in (WEB_DIR / "js" / "admin" / "shell.js").read_text(encoding="utf-8")
+    assert (WEB_DIR / "js" / "core" / "layout.js").exists()
 
 
 def test_create_user_endpoint(db_session):
@@ -324,7 +302,7 @@ def test_create_user_endpoint(db_session):
         phone="0933112233",
         telegram_chat_id=998877,
     )
-    user = orders.create_user(payload=payload, db=db_session)
+    user = orders.create_user(payload=payload, db=db_session, session=None)
     assert user.full_name == "Do Van A"
     assert user.phone == "0933112233"
     assert user.phone_last4 == "2233"
@@ -348,10 +326,10 @@ def test_lockers_maintenance_and_logs(db_session):
     assert route_paths.index("/lockers/logs") < route_paths.index("/lockers/{locker_number}")
 
 
-def test_screenshot_ocr_service_details():
+def test_screenshot_ocr_service_parse():
     from server.services.ocr_service import ScreenshotOcrService
 
-    details = ScreenshotOcrService.parse_screenshot_details(b"mock_bytes", filename="SPXVN0123456789.png")
+    details = ScreenshotOcrService.parse_screenshot(b"mock_bytes", filename="SPXVN0123456789.png")
     assert details["tracking_number"] == "SPXVN0123456789"
     assert "order_code" in details
     assert "expected_weight" in details
@@ -374,7 +352,7 @@ def test_multi_parcel_same_user_same_locker_shared_otp(db_session):
     assert v1.locker_number == 1
 
     d1 = edge.confirm_deposit(
-        DepositConfirmationRequest(order_id=o1.id, locker_number=1, delta_weight=610),
+        DepositConfirmationRequest(order_id=o1.id, locker_number=1, distance_cm=25.0, empty_distance_cm=35.0),
         db=db_session,
     )
     assert d1.success is True
@@ -387,15 +365,16 @@ def test_multi_parcel_same_user_same_locker_shared_otp(db_session):
     assert v2.locker_number == 1
 
     d2 = edge.confirm_deposit(
-        DepositConfirmationRequest(order_id=o2.id, locker_number=1, delta_weight=690),
+        DepositConfirmationRequest(order_id=o2.id, locker_number=1, distance_cm=18.0, empty_distance_cm=30.0),
         db=db_session,
     )
     assert d2.success is True
     assert d2.otp_generated == first_otp  # OTP unchanged!
 
-    # Verify locker weight accumulated and notifications report shared_locker_count == 2
+    # Empty baseline is kept from the first deposit; distance follows the latest reading
     locker1 = db_session.query(Locker).filter(Locker.locker_number == 1).first()
-    assert locker1.current_weight == 1300
+    assert locker1.current_distance_cm == 18.0
+    assert locker1.empty_distance_cm == 35.0
     assert locker1.status == LockerStatus.OCCUPIED
 
     notifs = orders.get_user_notifications(user_id=u1.id, db=db_session)
@@ -420,7 +399,7 @@ def test_multi_parcel_same_user_same_locker_shared_otp(db_session):
     assert o1.otp_code is None
     assert o2.otp_code is None
     assert locker1.status == LockerStatus.EMPTY
-    assert locker1.current_weight == 0
+    assert locker1.current_distance_cm == 35.0
 
 
 def test_auth_login_user_and_admin(db_session):
@@ -450,15 +429,15 @@ def test_face_auth_toggle_and_multi_angle_enrollment(db_session, monkeypatch):
     from fastapi import HTTPException
     from contracts.schemas import FaceToggleRequest, FaceEnrollMultiAngleRequest
     from server.routers import auth
-    from server.core.security import create_session_token
+    from server.core.config import settings
+    from server.core.deps import require_face_device
     import numpy as np
 
-    authorization = "Bearer " + create_session_token(1, "USER")
+    session = (1, "USER")
 
     # Cannot enable Face ID before enrolling 5 angles
     with pytest.raises(HTTPException) as exc_before:
-        auth.toggle_face_auth(FaceToggleRequest(user_id=1, enabled=True), db=db_session,
-                              authorization=authorization)
+        auth.toggle_face_auth(FaceToggleRequest(user_id=1, enabled=True), db=db_session, session=session)
     assert exc_before.value.status_code == 400
 
     # Incomplete angles rejected
@@ -466,7 +445,7 @@ def test_face_auth_toggle_and_multi_angle_enrollment(db_session, monkeypatch):
         auth.enroll_face_multi_angle(
             FaceEnrollMultiAngleRequest(user_id=1, angles={"front": "data:image/jpeg;base64,abc"}),
             db=db_session,
-            authorization=authorization,
+            session=session,
         )
     assert exc_partial.value.status_code == 400
 
@@ -483,7 +462,7 @@ def test_face_auth_toggle_and_multi_angle_enrollment(db_session, monkeypatch):
     enroll_res = auth.enroll_face_multi_angle(
         FaceEnrollMultiAngleRequest(user_id=1, angles=five_angles),
         db=db_session,
-        authorization=authorization,
+        session=session,
     )
     assert enroll_res.success is True
     assert enroll_res.face_registered is True
@@ -491,11 +470,9 @@ def test_face_auth_toggle_and_multi_angle_enrollment(db_session, monkeypatch):
     assert set(enroll_res.enrolled_angles) == set(five_angles.keys())
 
     # Toggle off and back on
-    off_res = auth.toggle_face_auth(FaceToggleRequest(user_id=1, enabled=False), db=db_session,
-                                   authorization=authorization)
+    off_res = auth.toggle_face_auth(FaceToggleRequest(user_id=1, enabled=False), db=db_session, session=session)
     assert off_res.face_auth_enabled is False
-    on_res = auth.toggle_face_auth(FaceToggleRequest(user_id=1, enabled=True), db=db_session,
-                                  authorization=authorization)
+    on_res = auth.toggle_face_auth(FaceToggleRequest(user_id=1, enabled=True), db=db_session, session=session)
     assert on_res.face_auth_enabled is True
 
     from server.routers import edge
@@ -504,24 +481,25 @@ def test_face_auth_toggle_and_multi_angle_enrollment(db_session, monkeypatch):
     db_session.add(Order(user_id=1, locker_id=1, tracking_number="FACE-PICKUP-001",
                          status=OrderStatus.STORED))
     db_session.commit()
-    monkeypatch.setenv("FACE_DEVICE_KEY", "test-device")
-    monkeypatch.setattr(edge.notifier, "notify_parcel_collected", lambda **kwargs: None)
-    pickup = FacePickupRequest(user_id=1, angles=five_angles)
+    monkeypatch.setattr(settings, "FACE_DEVICE_KEY", "test-device")
     with pytest.raises(HTTPException) as unauthorized:
-        edge.verify_face(pickup, db=db_session, device_key="wrong")
+        require_face_device(device_key="wrong")
     assert unauthorized.value.status_code == 403
+    require_face_device(device_key="test-device")
+
+    pickup = FacePickupRequest(user_id=1, angles=five_angles)
 
     wrong = np.eye(128, dtype=np.float32)[1]
     probes = dict.fromkeys(five_angles, template)
     monkeypatch.setattr(edge, "extract_templates", lambda _: ("model", probes))
     probes["down"] = wrong
-    assert not edge.verify_face(pickup, db=db_session, device_key="test-device").valid
+    assert not edge.verify_face(pickup, db=db_session).valid
     assert db_session.query(Order).filter_by(tracking_number="FACE-PICKUP-001").one().status == OrderStatus.STORED
 
     probes["down"] = template
-    result = edge.verify_face(pickup, db=db_session, device_key="test-device")
+    result = edge.verify_face(pickup, db=db_session)
     assert result.valid and result.locker_number == 1
-    assert not edge.verify_face(pickup, db=db_session, device_key="test-device").valid
+    assert not edge.verify_face(pickup, db=db_session).valid
 
     # Single-look 1:N auto-identification (no user_id, only 1 image)
     user2 = User(
@@ -546,7 +524,6 @@ def test_face_auth_toggle_and_multi_angle_enrollment(db_session, monkeypatch):
     stranger_res = edge.verify_face(
         FacePickupRequest(image="data:image/jpeg;base64,stranger"),
         db=db_session,
-        device_key="test-device",
     )
     assert stranger_res.valid is False
 
@@ -554,7 +531,6 @@ def test_face_auth_toggle_and_multi_angle_enrollment(db_session, monkeypatch):
     auto_res = edge.verify_face(
         FacePickupRequest(image="data:image/jpeg;base64,user2_single_look"),
         db=db_session,
-        device_key="test-device",
     )
     assert auto_res.valid is True
     assert auto_res.locker_number == 2
@@ -564,20 +540,13 @@ def test_face_auth_toggle_and_multi_angle_enrollment(db_session, monkeypatch):
     empty_res = edge.verify_face(
         FacePickupRequest(image="data:image/jpeg;base64,user2_single_look"),
         db=db_session,
-        device_key="test-device",
     )
     assert empty_res.valid is False
     assert "Second Face User" in empty_res.message
 
 
 def test_modular_web_portal_and_login_assets():
-    from pathlib import Path
-    from server.main import REPO_ROOT, serve_login, serve_portal
-
-    for handler in (serve_login, serve_portal):
-        res = handler()
-        assert Path(res.path).exists(), f"Missing page: {res.path}"
-        assert "SmartLocker" in Path(res.path).read_text(encoding="utf-8")
+    from server.main import REPO_ROOT
 
     expected_modules = [
         REPO_ROOT / "web" / "css" / "layout-responsive.css",
@@ -597,15 +566,15 @@ def test_modular_web_portal_and_login_assets():
         assert mod.exists(), f"Missing modular asset: {mod}"
 
 
-def test_hcsr04_distance_deposit_and_4_lockers_schema(db_session):
-    """Verifies HC-SR04 ultrasonic distance deposit, fill_percent calculation, and 4-locker seeding."""
+def test_hcsr04_distance_deposit_and_4_lockers_schema(db_session, monkeypatch):
+    """HC-SR04 distance deposit, fill_percent calculation, and 4-locker seeding."""
     from contracts.schemas import LockerInfo
-    from server.main import init_database_tables
+    from server.db import init_db
 
-    # 1. Seeded app init ensures 4 lockers exist
-    init_database_tables()
-    all_lockers = lockers.list_lockers(db=db_session)
-    assert len(all_lockers) >= 3
+    monkeypatch.setattr(init_db, "engine", test_engine)
+    monkeypatch.setattr(init_db, "SessionLocal", TestingSessionLocal)
+    init_db.init_database()
+    assert [l.locker_number for l in lockers.list_lockers(db=db_session)] == [1, 2, 3, 4]
 
     # 2. Deposit using HC-SR04 distance_cm (e.g. 14.0 cm from 35.0 cm empty baseline -> 60% full)
     user = db_session.query(User).first()
@@ -676,10 +645,3 @@ def test_face_check_angle_endpoint(monkeypatch):
     assert res.neutral_pitch == 0.42
     assert res.nose_x == 198.5
     assert "Nhìn thẳng" in res.message
-
-
-
-
-
-
-

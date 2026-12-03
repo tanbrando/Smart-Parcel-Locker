@@ -1,9 +1,8 @@
 """
-Centralized Telegram Markdown Message Templates [Person 4].
+Centralized Telegram Markdown Message Templates.
 All bot message formatting and notifications are consolidated here for consistency and branding.
 """
 from typing import List, Optional
-from datetime import datetime
 
 
 class TelegramTemplates:
@@ -16,7 +15,6 @@ class TelegramTemplates:
     def parcel_deposited(
         tracking_number: str,
         locker_number: int,
-        delta_weight: int,
         otp_code: str,
         valid_hours: int,
     ) -> str:
@@ -24,7 +22,6 @@ class TelegramTemplates:
             f"📦 *BƯU KIỆN ĐÃ ĐẾN SMART PARCEL LOCKER!*\n\n"
             f"• *Mã vận đơn:* `{tracking_number}`\n"
             f"• *Ngăn tủ:* *Số {locker_number}*\n"
-            f"• *Khối lượng thực tế:* `{delta_weight}g`\n"
             f"• *Mã OTP lấy hàng:* `{otp_code}`\n"
             f"• *Thời hạn hiệu lực:* {valid_hours} giờ\n\n"
             f"👉 Vui lòng đến tủ thông minh, nhập mã OTP `{otp_code}` trên bàn phím để mở ngăn số {locker_number}."
@@ -117,10 +114,10 @@ class TelegramTemplates:
         if stored_orders:
             lines.append("📥 *ĐƠN HÀNG ĐANG TRONG TỦ (HÃY ĐI LẤY):*")
             for o in stored_orders:
-                locker_num = o.locker.locker_number if o.locker else 1
+                locker_num = o.locker.locker_number if o.locker else "-"
                 lines.append(
                     f"• Mã: `{o.tracking_number}` | Ngăn tủ: *#{locker_num}*\n"
-                    f"  👉 *MÃ OTP:* `{o.otp_code}` (KL: {o.actual_weight}g)"
+                    f"  👉 *MÃ OTP:* `{o.otp_code}`"
                 )
             lines.append("")
 
@@ -145,7 +142,6 @@ class TelegramTemplates:
         locker_info: str,
         otp_info: str,
         expected_weight: int,
-        actual_weight: Optional[int],
         created_at_str: str,
     ) -> str:
         return (
@@ -155,7 +151,6 @@ class TelegramTemplates:
             f"• *Vị trí:* {locker_info}\n"
             f"• *Mã OTP lấy hàng:* {otp_info}\n"
             f"• *Khối lượng dự kiến:* `{expected_weight}g`\n"
-            f"• *Khối lượng thực tế:* `{actual_weight or '-'}g`\n"
             f"• *Thời gian tạo:* {created_at_str}"
         )
 
@@ -166,7 +161,7 @@ class TelegramTemplates:
     @staticmethod
     def lockers_summary(empty_count: int, total: int, locker_lines: List[str]) -> str:
         lines = [
-            f"🔐 *TÌNH TRẠNG TỦ THÔNG MINH:*\n",
+            "🔐 *TÌNH TRẠNG TỦ THÔNG MINH:*\n",
             f"• Hiện có *{empty_count}/{total}* ngăn đang trống, sẵn sàng nhận bưu kiện.",
         ]
         lines.extend(locker_lines)

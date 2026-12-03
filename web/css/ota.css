@@ -1,0 +1,83 @@
+/* OTA update page (ota.html) */
+.ota-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+  gap: 18px;
+  margin-bottom: 18px;
+}
+.ota-version-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 14px;
+  border-radius: 999px;
+  font-weight: 700;
+  font-size: 1.05rem;
+  background: rgba(59, 130, 246, 0.12);
+  color: var(--primary, #2563eb);
+}
+.ota-progress-wrap {
+  margin-top: 12px;
+  background: rgba(148, 163, 184, 0.2);
+  border-radius: 999px;
+  height: 10px;
+  overflow: hidden;
+}
+.ota-progress-bar {
+  height: 100%;
+  width: 0%;
+  background: linear-gradient(90deg, #2563eb, #10b981);
+  transition: width 0.35s ease;
+}
+.ota-form-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+.ota-form-group label {
+  font-size: 0.88rem;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+.ota-input {
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  background: var(--bg-card, #fff);
+  color: var(--text-main, #0f172a);
+  font-size: 0.94rem;
+}
+.ota-status-badge {
+  display: inline-block;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 0.78rem;
+  font-weight: 700;
+}
+.ota-status-SUCCESS { background: rgba(16, 185, 129, 0.16); color: #059669; }
+.ota-status-FAILED { background: rgba(239, 68, 68, 0.16); color: #dc2626; }
+.ota-status-ROLLED_BACK { background: rgba(245, 158, 11, 0.18); color: #d97706; }
+.ota-status-PENDING,
+.ota-status-DOWNLOADING,
+.ota-status-VERIFYING,
+.ota-status-INSTALLING,
+.ota-status-RESTARTING,
+.ota-status-HEALTH_CHECK { background: rgba(59, 130, 246, 0.16); color: #2563eb; }
+.ota-btn {
+  padding: 8px 14px;
+  border: none;
+  border-radius: 10px;
+  font-weight: 600;
+  cursor: pointer;
+  font-size: 0.88rem;
+}
+.ota-btn-primary { background: #2563eb; color: #fff; }
+.ota-btn-warning { background: #f59e0b; color: #fff; }
+.ota-btn-danger { background: #ef4444; color: #fff; }
+.ota-btn:disabled { opacity: 0.55; cursor: not-allowed; }
+.ota-msg {
+  margin-top: 10px;
+  font-size: 0.9rem;
+  font-weight: 500;
+}

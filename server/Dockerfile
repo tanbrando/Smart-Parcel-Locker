@@ -1,23 +1,20 @@
+# Build from the repo root: docker compose up --build
 FROM python:3.11-slim
 
 WORKDIR /app
-
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    curl \
-    build-essential \
+RUN apt-get update && apt-get install -y --no-install-recommends curl libgl1 libglib2.0-0 \
     && rm -rf /var/lib/apt/lists/*
 
-COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+COPY server/requirements.txt server/requirements.txt
+RUN pip install --no-cache-dir -r server/requirements.txt
 
-# Copy shared contracts and server code
-COPY ../contracts /app/contracts
-COPY . /app/server
+# The server reuses contracts/ and the OCR helpers in edge/cv/.
+COPY contracts contracts
+COPY edge edge
+COPY server server
+COPY web web
+COPY VERSION VERSION
 
-WORKDIR /app/server
-
-ENV PYTHONPATH=/app
+ENV PYTHONPATH=/app PYTHONUNBUFFERED=1
 EXPOSE 8000
-
-CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000"]
-
+CMD ["uvicorn", "server.main:app", "--host", "0.0.0.0", "--port", "8000"]

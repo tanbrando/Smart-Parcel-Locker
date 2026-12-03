@@ -8,8 +8,8 @@
  * device's native camera via <input type="file" capture="user">.
  */
 window.PortalFaceIdTab = (() => {
-  const icon = (name) => (typeof window.faIcon === "function" ? window.faIcon(name) : "");
-  const toast = (msg, type, ms) => window.SmartAuth.showToast(msg, type, ms);
+  const icon = window.faIcon;
+  const { toast } = window.SmartUI;
 
   // Target nose coordinates are in the 400x300 HUD viewBox
   const ANGLES = [
@@ -41,9 +41,7 @@ window.PortalFaceIdTab = (() => {
 
   const $ = (id) => document.getElementById(id);
 
-  // ---------------------------------------------------------------------------
   // Rendering
-  // ---------------------------------------------------------------------------
   function renderHudOverlay(isAligned = false) {
     const hudEl = $("faceHudSvg");
     if (!hudEl) return;
@@ -142,16 +140,7 @@ window.PortalFaceIdTab = (() => {
     if (stage) stage.classList.toggle("is-live", isLive);
   }
 
-  function showCountdown(value) {
-    const el = $("faceCountdownBadge");
-    if (!el) return;
-    el.classList.toggle("show", value !== null);
-    if (value !== null) el.textContent = String(value);
-  }
-
-  // ---------------------------------------------------------------------------
   // Live frame analysis (brightness, framing, stability)
-  // ---------------------------------------------------------------------------
   function analyzeVideoFrame() {
     const video = $("faceCameraVideo");
     const analysisCanvas = $("faceAnalysisCanvas");
@@ -235,35 +224,41 @@ window.PortalFaceIdTab = (() => {
     return canvas.toDataURL("image/jpeg", 0.8);
   }
 
-  async function validateAngleWithServer(poseKey, dataUrl, isManual = false) {
+  // Sends one frame for pose validation and moves the HUD nose dot to the detected position.
+  async function checkAngle(angle, dataUrl) {
     const res = await window.SmartApi.post("/auth/face/check-angle", {
-      pose: poseKey,
+      pose: angle.key,
       image: dataUrl,
-      neutral_pitch: poseKey === "front" ? null : frontNeutralPitch,
+      neutral_pitch: angle.key === "front" ? null : frontNeutralPitch,
     });
-
     if (typeof res.nose_x === "number" && typeof res.nose_y === "number") {
       liveFaceDot.x = Math.round(res.nose_x);
       liveFaceDot.y = Math.round(res.nose_y);
     }
     liveFaceDot.aligned = Boolean(res.valid);
     lastServerHint = res.message || "";
+    return res;
+  }
 
+  function acceptCapture(angle, res, dataUrl, cooldownMs) {
+    // The front pose calibrates the user's neutral head pitch for the up/down poses
+    if (angle.key === "front" && typeof res.neutral_pitch === "number") {
+      frontNeutralPitch = res.neutral_pitch;
+    }
+    storeCapture(dataUrl);
+    toast(res.message || `Đã chụp xong góc ${angle.label}!`, "success", 1800);
+    nextAllowedCaptureAt = Date.now() + cooldownMs;
+  }
+
+  async function validateManualCapture(dataUrl) {
+    const angle = ANGLES[activeAngleIndex];
+    const res = await checkAngle(angle, dataUrl);
     if (res.valid) {
-      if (poseKey === "front" && typeof res.neutral_pitch === "number") {
-        frontNeutralPitch = res.neutral_pitch;
-      }
-      storeCapture(dataUrl);
-      toast(res.message || `Đã chụp xong góc ${poseKey}!`, "success", 1800);
-      nextAllowedCaptureAt = Date.now() + 900;
-      return true;
+      acceptCapture(angle, res, dataUrl, 900);
+      return;
     }
-
-    if (isManual) {
-      toast(res.message || "Tư thế chưa khớp góc yêu cầu, hãy thử lại.", "error", 3500);
-    }
+    toast(res.message || "Tư thế chưa khớp góc yêu cầu, hãy thử lại.", "error", 3500);
     renderAngleSteps();
-    return false;
   }
 
   async function pollServerPoseCheck() {
@@ -283,27 +278,10 @@ window.PortalFaceIdTab = (() => {
 
     poseCheckInFlight = true;
     try {
-      const res = await window.SmartApi.post("/auth/face/check-angle", {
-        pose: angle.key,
-        image: dataUrl,
-        neutral_pitch: angle.key === "front" ? null : frontNeutralPitch,
-      });
-
-      if (typeof res.nose_x === "number" && typeof res.nose_y === "number") {
-        liveFaceDot.x = Math.round(res.nose_x);
-        liveFaceDot.y = Math.round(res.nose_y);
-      }
-      liveFaceDot.aligned = Boolean(res.valid);
-      lastServerHint = res.message || "";
+      const res = await checkAngle(angle, dataUrl);
       setTelemetry("telFrame", liveFaceDot.aligned, res.message || "Căn mũi vào vòng tròn");
-
       if (res.valid && autoCapture) {
-        if (angle.key === "front" && typeof res.neutral_pitch === "number") {
-          frontNeutralPitch = res.neutral_pitch;
-        }
-        storeCapture(dataUrl);
-        toast(res.message || `Đã chụp xong góc ${angle.label}!`, "success", 1800);
-        nextAllowedCaptureAt = Date.now() + 1000;
+        acceptCapture(angle, res, dataUrl, 1000);
       } else {
         renderAngleSteps();
       }
@@ -317,9 +295,7 @@ window.PortalFaceIdTab = (() => {
     }
   }
 
-  // ---------------------------------------------------------------------------
   // Camera lifecycle
-  // ---------------------------------------------------------------------------
   function canUseLiveCamera() {
     return Boolean(window.isSecureContext && navigator.mediaDevices && navigator.mediaDevices.getUserMedia);
   }
@@ -438,14 +414,11 @@ window.PortalFaceIdTab = (() => {
     if (video) video.srcObject = null;
     liveFaceDot.aligned = false;
     lastServerHint = "";
-    showCountdown(null);
     setLive(false);
     renderHudOverlay(false);
   }
 
-  // ---------------------------------------------------------------------------
   // Capture
-  // ---------------------------------------------------------------------------
   function storeCapture(dataUrl) {
     const angle = ANGLES[activeAngleIndex];
     capturedAngles[angle.key] = dataUrl;
@@ -460,12 +433,10 @@ window.PortalFaceIdTab = (() => {
   async function captureFromVideo() {
     const dataUrl = grabVideoDataUrl();
     if (!dataUrl || poseCheckInFlight) return;
-    const angle = ANGLES[activeAngleIndex];
-    if (!angle) return;
 
     poseCheckInFlight = true;
     try {
-      await validateAngleWithServer(angle.key, dataUrl, true);
+      await validateManualCapture(dataUrl);
     } catch (err) {
       toast(err.message || "Không thể kiểm tra góc khuôn mặt.", "error", 4000);
     } finally {
@@ -505,10 +476,8 @@ window.PortalFaceIdTab = (() => {
       canvas.height = CAPTURE_H;
       drawCover(canvas.getContext("2d"), img, img.naturalWidth, img.naturalHeight);
       URL.revokeObjectURL(url);
-      const dataUrl = canvas.toDataURL("image/jpeg", 0.8);
-      const angle = ANGLES[activeAngleIndex];
       try {
-        await validateAngleWithServer(angle.key, dataUrl, true);
+        await validateManualCapture(canvas.toDataURL("image/jpeg", 0.8));
       } catch (err) {
         toast(err.message || "Không thể kiểm tra ảnh vừa chụp.", "error", 4000);
       }
@@ -533,14 +502,9 @@ window.PortalFaceIdTab = (() => {
       btn.setAttribute("aria-pressed", String(autoCapture));
       btn.title = `Tự động chụp: ${autoCapture ? "bật" : "tắt"}`;
     }
-    if (!autoCapture) {
-      showCountdown(null);
-    }
   }
 
-  // ---------------------------------------------------------------------------
   // API
-  // ---------------------------------------------------------------------------
   async function saveEnrollment() {
     if (!currentUser || !isComplete()) return;
     const saveBtn = $("faceSaveEnrollBtn");
@@ -627,5 +591,5 @@ window.PortalFaceIdTab = (() => {
     window.addEventListener("pagehide", stopCamera);
   }
 
-  return { init, stopCamera, refreshStatus };
+  return { init, stopCamera };
 })();

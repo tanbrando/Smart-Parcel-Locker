@@ -24,7 +24,7 @@ from edge.config import (
     MOCK_HARDWARE,
     OCCUPIED_MARGIN_CM,
     ULTRASONIC_ECHO_PINS,
-    ULTRASONIC_TRIG_PINS,
+    ULTRASONIC_TRIG_PIN,
 )
 from edge.hardware.ultrasonic_sensor import UltrasonicSensor
 
@@ -57,7 +57,7 @@ def run_calibration(sensor: UltrasonicSensor, locker_ids: List[int]):
     print("==================================================================")
     measured = []
     for lid in locker_ids:
-        t_pin = ULTRASONIC_TRIG_PINS[lid]
+        t_pin = ULTRASONIC_TRIG_PIN
         e_pin = ULTRASONIC_ECHO_PINS[lid]
         d = sensor.calibrate_empty_baseline(locker_id=lid, samples=20)
         raw = sensor.measure_distance_cm(locker_id=lid, samples=5)
@@ -78,7 +78,7 @@ def run_calibration(sensor: UltrasonicSensor, locker_ids: List[int]):
 
 def run_monitor(sensor: UltrasonicSensor, locker_ids: List[int], interval: float, once: bool):
     print("================================================================================")
-    print("📡 GIÁM SÁT 4 CẢM BIẾN SIÊU ÂM HC-SR04 (TRIG chung = GPIO 5 / Pin 29)")
+    print(f"📡 GIÁM SÁT 4 CẢM BIẾN SIÊU ÂM HC-SR04 (TRIG chung = GPIO {ULTRASONIC_TRIG_PIN} / Pin 29)")
     print(f"   • Ngăn kiểm tra : {locker_ids}")
     print(f"   • Chế độ        : {'MOCK (Giả lập)' if sensor.mock_mode else 'PHẦN CỨNG THẬT (Raspberry Pi)'}")
     print(f"   • Ngưỡng chuẩn  : Rỗng = {BASELINE_EMPTY_CM:.1f} cm | Có hàng khi < {BASELINE_EMPTY_CM - OCCUPIED_MARGIN_CM:.1f} cm")

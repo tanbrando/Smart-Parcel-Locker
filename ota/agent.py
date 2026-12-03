@@ -13,7 +13,6 @@ Flow:
 7. Auto-rollback to previous release if health check fails
 8. Cleanup old releases (keep last 3)
 """
-import hashlib
 import json
 import logging
 import os
@@ -113,14 +112,21 @@ class OTAAgent:
         """Reports OTA progress back to Backend (retries briefly if server is restarting)."""
         url = f"{self.server_url}/api/v1/ota/agent/jobs/{job_id}/status"
         payload = {"status": status, "progress": progress, "message": message}
-        for attempt in range(5):
+        # Terminal statuses are usually sent right after a service restart; if they are lost the
+        # job stays "active" forever on the server and blocks every future update, so retry
+        # long enough to outlive a slow server boot on the Pi.
+        is_terminal = status in ("SUCCESS", "FAILED", "ROLLED_BACK")
+        max_attempts = 60 if is_terminal else 5
+        delay = 2.0 if is_terminal else 1.0
+        for attempt in range(max_attempts):
             try:
                 resp = requests.post(url, json=payload, headers=self._headers, timeout=5.0)
                 if resp.status_code == 200:
                     return
             except requests.RequestException:
                 pass
-            time.sleep(1.0 if attempt < 4 else 0.0)
+            if attempt < max_attempts - 1:
+                time.sleep(delay)
         logger.warning("Could not report status %s for job #%d", status, job_id)
 
     def get_current_release_path(self) -> Optional[Path]:
@@ -169,6 +175,8 @@ class OTAAgent:
             ("parcel_locker.db", False),
             ("ota_storage", True),
             ("certs", True),
+            # Heavy ONNX/Paddle models are excluded from release ZIPs (see pack_release.py)
+            ("edge/models", True),
         ]
         for rel_path, is_dir in shared_items:
             src = self.shared_dir / rel_path
@@ -263,6 +271,14 @@ class OTAAgent:
 
         zip_path: Optional[Path] = None
         new_release_dir = self.releases_dir / target_version
+
+        if prev_release_dir and new_release_dir.resolve() == prev_release_dir.resolve():
+            # Re-installing over the live release would rmtree the running code (and any real
+            # data files inside it) before the new package is extracted, with nothing to roll back to.
+            msg = f"v{target_version} đang chạy trên Pi; từ chối ghi đè bản đang hoạt động."
+            logger.error(msg)
+            self.report_status(job_id, "FAILED", 100, msg)
+            return "FAILED"
 
         try:
             # 1. DOWNLOADING

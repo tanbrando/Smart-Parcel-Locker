@@ -1,15 +1,12 @@
-"""Convert the five ordered camera images into SFace enrollment or probe vectors,
-and provide real-time single-angle YuNet pose validation for the Web enrollment HUD."""
+"""SFace embeddings for enrollment/pickup and single-frame YuNet pose checks for the web HUD."""
 import base64
 import binascii
-import os
 import threading
-from pathlib import Path
 from typing import Optional
 
-REPO_ROOT = Path(__file__).resolve().parent.parent.parent
-DEFAULT_YUNET_PATH = REPO_ROOT / "edge" / "models" / "face" / "face_detection_yunet_2023mar.onnx"
-DEFAULT_SFACE_PATH = REPO_ROOT / "edge" / "models" / "face" / "face_recognition_sface_2021dec.onnx"
+from server.core.config import settings
+
+FACE_MATCH_THRESHOLD = 0.45  # cosine similarity for pickup and same-person enrollment checks
 
 POSE_LABELS_VI = {
     "front": "Nhìn thẳng",
@@ -24,23 +21,13 @@ _cached_camera_key = None
 _cached_camera = None
 
 
-def _resolve_model_path(env_var: str, default_path: Path) -> Path:
-    raw = os.environ.get(env_var, "").strip()
-    if raw:
-        candidate = Path(raw)
-        if not candidate.is_absolute():
-            candidate = REPO_ROOT / candidate
-        return candidate
-    return default_path
-
-
 def _get_face_camera():
     """Returns a cached FaceCamera instance (avoids reloading the 38MB SFace ONNX on every frame)."""
     global _cached_camera_key, _cached_camera
     from edge.cv.face_verify import FaceCamera, cv2
 
-    yunet_path = _resolve_model_path("FACE_YUNET", DEFAULT_YUNET_PATH)
-    sface_path = _resolve_model_path("FACE_SFACE", DEFAULT_SFACE_PATH)
+    yunet_path = settings.resolve_path(settings.FACE_YUNET)
+    sface_path = settings.resolve_path(settings.FACE_SFACE)
     key = (str(yunet_path), str(sface_path))
 
     with _camera_lock:

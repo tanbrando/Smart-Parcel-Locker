@@ -1,7 +1,4 @@
-"""
-User Feedback Indicators Module [Person 2].
-Controls LCD 1602 (I2C via PCF8574 backpack) display and Buzzer audible feedback.
-"""
+"""LCD 1602 (HD44780 over I2C PCF8574, 4-bit mode) and buzzer feedback."""
 import time
 import logging
 from typing import Any, Optional
@@ -15,14 +12,9 @@ from edge.config import (
     LCD_ROWS,
     MOCK_HARDWARE,
 )
+from edge.hardware.gpio import GPIO, RPI_AVAILABLE as RPI_GPIO_AVAILABLE
 
 logger = logging.getLogger("edge.hardware.indicators")
-
-try:
-    import RPi.GPIO as GPIO
-    RPI_GPIO_AVAILABLE = True
-except (ImportError, RuntimeError):
-    RPI_GPIO_AVAILABLE = False
 
 try:
     import smbus2
@@ -32,20 +24,17 @@ except (ImportError, RuntimeError):
 
 HARDWARE_AVAILABLE = RPI_GPIO_AVAILABLE and SMBUS_AVAILABLE
 
-# HD44780 I2C PCF8574 Control Constants
-LCD_CHR: int = 1          # Mode - Sending data (character)
-LCD_CMD: int = 0          # Mode - Sending command
-LCD_LINE_1: int = 0x80    # LCD RAM address for the 1st line
-LCD_LINE_2: int = 0xC0    # LCD RAM address for the 2nd line
-LCD_BACKLIGHT: int = 0x08 # Backlight ON mask (0x00 = OFF)
-LCD_ENABLE: int = 0x04    # Enable bit mask
+LCD_CHR = 1           # RS=1: character data
+LCD_CMD = 0           # RS=0: command
+LCD_LINE_1 = 0x80
+LCD_LINE_2 = 0xC0
+LCD_BACKLIGHT = 0x08
+LCD_ENABLE = 0x04
 E_PULSE_SEC: float = 0.0005
 E_DELAY_SEC: float = 0.0005
 
 
 class IndicatorController:
-    """Combines LCD 1602 I2C screen and Buzzer signals for immediate physical feedback."""
-
     def __init__(
         self,
         mock_mode: bool = MOCK_HARDWARE,
@@ -65,7 +54,6 @@ class IndicatorController:
 
     def _setup_hardware(self):
         if RPI_GPIO_AVAILABLE and not self.mock_mode:
-            GPIO.setmode(GPIO.BCM)
             GPIO.setup(BUZZER_PIN, GPIO.OUT)
             GPIO.output(BUZZER_PIN, GPIO.LOW if BUZZER_ACTIVE_HIGH else GPIO.HIGH)
 
@@ -85,33 +73,22 @@ class IndicatorController:
                 self._bus = None
 
     def _init_lcd(self):
-        """Initializes HD44780 controller in 4-bit mode via I2C PCF8574 expander."""
-        self._write_byte(0x33, LCD_CMD)  # 110011 Initialize
-        self._write_byte(0x32, LCD_CMD)  # 110010 Initialize in 4-bit mode
-        self._write_byte(0x06, LCD_CMD)  # 000110 Cursor move direction (increment)
-        self._write_byte(0x0C, LCD_CMD)  # 001100 Display On, Cursor Off, Blink Off
-        self._write_byte(0x28, LCD_CMD)  # 101000 Data length 4-bit, 2 lines, 5x8 font
-        self._write_byte(0x01, LCD_CMD)  # 000001 Clear display
+        # 0x33/0x32: enter 4-bit mode, 0x06: cursor increment, 0x0C: display on,
+        # 0x28: 2 lines 5x8 font, 0x01: clear
+        for cmd in (0x33, 0x32, 0x06, 0x0C, 0x28, 0x01):
+            self._write_byte(cmd, LCD_CMD)
         time.sleep(0.002)
 
     def _write_byte(self, bits: int, mode: int):
-        """Sends a byte to the LCD data/command register as two 4-bit nibbles."""
+        """Send one byte as high then low nibble."""
         if self._bus is None:
             return
-
-        bits_high = mode | (bits & 0xF0) | self.backlight_mask
-        bits_low = mode | ((bits << 4) & 0xF0) | self.backlight_mask
-
-        # High nibble
-        self._bus.write_byte(self.lcd_addr, bits_high)
-        self._toggle_enable(bits_high)
-
-        # Low nibble
-        self._bus.write_byte(self.lcd_addr, bits_low)
-        self._toggle_enable(bits_low)
+        for nibble in (bits & 0xF0, (bits << 4) & 0xF0):
+            value = mode | nibble | self.backlight_mask
+            self._bus.write_byte(self.lcd_addr, value)
+            self._toggle_enable(value)
 
     def _toggle_enable(self, bits: int):
-        """Pulses the Enable pin on PCF8574 to latch nibble into HD44780."""
         if self._bus is None:
             return
         time.sleep(E_DELAY_SEC)
@@ -121,8 +98,6 @@ class IndicatorController:
         time.sleep(E_DELAY_SEC)
 
     def beep(self, duration: float = 0.1, count: int = 1, pause: float = 0.05):
-        """Emits short beep(s) via active/passive buzzer GPIO."""
-        logger.debug("Buzzer beep (duration=%.2fs, count=%d)", duration, count)
         if self.mock_mode or not RPI_GPIO_AVAILABLE:
             return
 
@@ -137,20 +112,16 @@ class IndicatorController:
                 time.sleep(pause)
 
     def success_sound(self):
-        """Double short beep for successful scan/unlock/deposit."""
         self.beep(duration=0.08, count=2, pause=0.05)
 
     def error_sound(self):
-        """Long beep for error or invalid OTP entry."""
         self.beep(duration=0.35, count=1)
 
     def alarm_sound(self, cycles: int = 6):
-        """Rapid siren pattern for tamper/weight-fraud alert."""
         logger.warning("Buzzer ALARM triggered (%d cycles)!", cycles)
         self.beep(duration=0.12, count=cycles, pause=0.06)
 
     def display_message(self, line1: str, line2: str = ""):
-        """Displays 2 lines of text on the 16x2 LCD screen."""
         l1 = (line1[:LCD_COLS]).ljust(LCD_COLS)
         l2 = (line2[:LCD_COLS]).ljust(LCD_COLS)
         self.last_displayed = (l1, l2)
@@ -173,7 +144,6 @@ class IndicatorController:
             logger.error("Failed writing to LCD over I2C: %s", exc)
 
     def set_backlight(self, enabled: bool = True):
-        """Turns the LCD backlight on or off."""
         self.backlight_mask = LCD_BACKLIGHT if enabled else 0x00
         if self._bus is not None:
             try:
@@ -182,7 +152,6 @@ class IndicatorController:
                 logger.error("Failed setting LCD backlight: %s", exc)
 
     def clear(self):
-        """Clears the LCD display screen."""
         self.last_displayed = (" " * LCD_COLS, " " * LCD_COLS)
         logger.info("[LCD Display] | <CLEARED> |")
         if self._bus is not None:
@@ -193,9 +162,6 @@ class IndicatorController:
                 logger.error("Failed clearing LCD over I2C: %s", exc)
 
     def cleanup(self):
-        """Safely turns off buzzer and clears LCD before shutdown."""
         if not self.mock_mode and RPI_GPIO_AVAILABLE:
             GPIO.output(BUZZER_PIN, GPIO.LOW if BUZZER_ACTIVE_HIGH else GPIO.HIGH)
         self.clear()
-
-

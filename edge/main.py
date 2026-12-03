@@ -1,21 +1,17 @@
-"""
-Main Entry Point for Raspberry Pi 4B Edge Controller.
-Runs the Smart Parcel Locker loop and manages system events.
-"""
+"""Edge controller entry point: keypad event loop on the Pi, interactive menu in mock mode."""
+import logging
+import signal
 import sys
 import time
-import signal
-import logging
 from pathlib import Path
 
-# Ensure monorepo root is in sys.path so 'contracts' and 'edge' import cleanly
 REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from edge.config import MOCK_HARDWARE, SERVER_API_URL
-from edge.core.fsm import LockerStateMachine
-from edge.core.api_client import EdgeApiClient
+from edge.config import MOCK_HARDWARE, SERVER_API_URL  # noqa: E402
+from edge.core.fsm import LockerStateMachine  # noqa: E402
+from edge.hardware.gpio import GPIO  # noqa: E402
 
 logging.basicConfig(
     level=logging.INFO,
@@ -24,102 +20,88 @@ logging.basicConfig(
 )
 logger = logging.getLogger("edge.main")
 
+MOCK_MENU = """
+  1  courier deposit (scan -> verify -> unlock -> C -> ultrasonic -> lock)
+  2  recipient pickup by OTP
+  3  server health check
+  4  recipient pickup by Face ID
+  c  close & lock open lockers
+  q  quit"""
 
-def setup_signal_handlers(fsm: LockerStateMachine):
-    def handle_exit(sig, frame):
-        logger.info("\nReceived exit signal (%s). Cleaning up hardware...", sig)
+
+def install_signal_handlers(fsm: LockerStateMachine) -> None:
+    def shutdown(sig, _frame):
+        logger.info("Signal %s received, releasing hardware...", sig)
         try:
             fsm.indicators.cleanup()
             fsm.lock.cleanup()
-            if not MOCK_HARDWARE:
-                import RPi.GPIO as GPIO
+            if GPIO is not None and not MOCK_HARDWARE:
                 GPIO.cleanup()
         except Exception as exc:
-            logger.warning("Error during GPIO cleanup: %s", exc)
-        logger.info("Edge system shutdown complete.")
+            logger.warning("GPIO cleanup error: %s", exc)
         sys.exit(0)
 
-    signal.signal(signal.SIGINT, handle_exit)
-    signal.signal(signal.SIGTERM, handle_exit)
+    signal.signal(signal.SIGINT, shutdown)
+    signal.signal(signal.SIGTERM, shutdown)
 
 
-def main():
-    logger.info("==========================================")
-    logger.info("🚀 Starting Smart Parcel Locker Edge Node")
-    logger.info("Mode: %s", "MOCK (Emulation)" if MOCK_HARDWARE else "PHYSICAL (Raspberry Pi 4B)")
-    logger.info("Target Server: %s", SERVER_API_URL)
-    logger.info("==========================================")
+def run_mock_menu(fsm: LockerStateMachine) -> None:
+    print(MOCK_MENU)
+    actions = {
+        "1": fsm.handle_courier_deposit,
+        "2": lambda: fsm.handle_recipient_pickup(otp_input=input("OTP (Enter = mock default): ").strip() or None),
+        "3": lambda: print("Server:", "ONLINE" if fsm.api_client.check_health() else "OFFLINE"),
+        "4": fsm.handle_face_pickup,
+        "c": fsm.handle_manual_close,
+    }
+    while True:
+        try:
+            choice = input("Edge Command > ").strip().lower()
+        except (KeyboardInterrupt, EOFError):
+            return
+        if choice in ("q", "quit", "exit"):
+            return
+        action = actions.get(choice)
+        if action is None:
+            print("Unknown command.", MOCK_MENU)
+            continue
+        action()
+        fsm.reset_to_idle()
 
-    fsm = LockerStateMachine()
-    setup_signal_handlers(fsm)
 
-    # Check connection to backend
-    if fsm.api_client.check_health():
-        logger.info(" Connected to Backend Server successfully.")
-    else:
-        logger.warning("⚠️ Backend server is currently offline or unreachable. Offline/mock flow active.")
-
-    fsm.reset_to_idle()
-
-    logger.info("\n--- Demonstration / Interactive Edge Menu ---")
-    logger.info("1: Trigger Courier Deposit Workflow (Scan -> Verify -> Unlock -> Press C -> HC-SR04 -> Lock)")
-    logger.info("2: Trigger Recipient Pickup Workflow (Keypad OTP -> Verify -> Unlock -> Press C -> Lock)")
-    logger.info("3: Health check server")
-    logger.info("4: Recipient pickup by Face ID (1-look auto-match camera)")
-    logger.info("c: Close & lock any open locker(s)")
-    logger.info("q: Exit\n")
-
-    if MOCK_HARDWARE:
-        logger.info("Running in interactive emulation mode. Enter option [1/2/3/4/c/q]:")
-        while True:
-            try:
-                choice = input("Edge Command > ").strip().lower()
-                if choice == "1":
-                    fsm.handle_courier_deposit()
-                elif choice == "2":
-                    otp = input("Enter 6-digit OTP (press Enter for default mock '582194'): ").strip()
-                    fsm.handle_recipient_pickup(otp_input=otp if otp else None)
-                elif choice == "3":
-                    alive = fsm.api_client.check_health()
-                    print(f"Server health: {'ONLINE' if alive else 'OFFLINE'}")
-                elif choice == "4":
-                    fsm.handle_face_pickup()
-                elif choice == "c":
-                    fsm.handle_manual_close()
-                elif choice in ("q", "quit", "exit"):
-                    break
-                else:
-                    print("Unknown command. Enter 1, 2, 3, 4, c, or q.")
-                fsm.reset_to_idle()
-            except (KeyboardInterrupt, EOFError):
-                break
-    else:
-        # On physical Pi, run main event loop
-        logger.info("Listening for keypad events (*: deposit, #: OTP pickup, C: close/lock open doors, D: Face ID)...")
-        while True:
-            try:
-                key = fsm.keypad.scan_single_key()
-                if key == "*":
-                    logger.info("Phím '*' được nhấn -> Bắt đầu quy trình Gửi hàng (Courier Deposit)...")
-                    fsm.handle_courier_deposit()
-                    fsm.reset_to_idle()
-                elif key == "C":
-                    logger.info("Phím 'C' (S12) được nhấn -> Đóng & khóa các ngăn tủ đang mở...")
-                    fsm.handle_manual_close()
-                    fsm.reset_to_idle()
-                elif key == "D":
-                    fsm.handle_face_pickup()
-                    fsm.reset_to_idle()
-                elif key == "#" or (key and key.isdigit()):
-                    logger.info("Phím '%s' được nhấn -> Bắt đầu quy trình Nhận hàng (Recipient Pickup)...", key)
-                    fsm.handle_recipient_pickup(initial_digit=key if key.isdigit() else None)
-                    fsm.reset_to_idle()
+def run_keypad_loop(fsm: LockerStateMachine) -> None:
+    """* deposit, # or a digit -> OTP pickup, C close all, D Face ID."""
+    logger.info("Listening for keypad: * deposit | # OTP | C close | D Face ID")
+    while True:
+        try:
+            key = fsm.keypad.scan_single_key()
+            if key == "*":
+                fsm.handle_courier_deposit()
+            elif key == "C":
+                fsm.handle_manual_close()
+            elif key == "D":
+                fsm.handle_face_pickup()
+            elif key == "#" or (key and key.isdigit()):
+                fsm.handle_recipient_pickup(initial_digit=key if key.isdigit() else None)
+            else:
                 time.sleep(0.08)
-            except (KeyboardInterrupt, SystemExit):
-                break
-            except Exception as exc:
-                logger.error("Lỗi trong vòng lặp sự kiện phần cứng: %s", exc)
-                time.sleep(1.0)
+                continue
+            fsm.reset_to_idle()
+        except (KeyboardInterrupt, SystemExit):
+            return
+        except Exception as exc:
+            logger.error("Keypad loop error: %s", exc)
+            time.sleep(1.0)
+
+
+def main() -> None:
+    logger.info("Smart Parcel Locker edge | mode=%s | server=%s", "MOCK" if MOCK_HARDWARE else "PI", SERVER_API_URL)
+    fsm = LockerStateMachine()
+    install_signal_handlers(fsm)
+    if not fsm.api_client.check_health():
+        logger.warning("Server unreachable at %s; requests will fail until it is up.", SERVER_API_URL)
+    fsm.reset_to_idle()
+    (run_mock_menu if MOCK_HARDWARE else run_keypad_loop)(fsm)
 
 
 if __name__ == "__main__":

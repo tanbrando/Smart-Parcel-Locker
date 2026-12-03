@@ -1,11 +1,9 @@
-/* ==========================================================================
-   Smart Parcel Locker - Bento Grid Design System
-   Soft Warm Canvas (#edece8) + Crisp White Cards + Yellow Accent (#f2ff47)
-   Modular stylesheets imported below for clean separation of concerns.
-   ========================================================================== */
-@import url("./layout-responsive.css");
-@import url("./components.css");
-@import url("./portal.css");
+/* Smart Parcel Locker design system: warm canvas, white bento cards, yellow accent.
+   Entry stylesheet; the imports split layout, shared components and page-specific rules. */
+@import url("./layout-responsive.css?v=3");
+@import url("./components.css?v=3");
+@import url("./portal.css?v=3");
+@import url("./ota.css?v=3");
 
 :root {
   --bg-canvas: #edece8;
@@ -76,8 +74,6 @@ video {
   flex-shrink: 0;
 }
 
-/* App Frame Layout, Sidebar & Mobile Horizontal Bottom Menu are managed in layout-responsive.css */
-
 .sidebar-brand {
   display: flex;
   align-items: center;
@@ -105,64 +101,13 @@ video {
   color: var(--text-dark);
 }
 
-.station-pill {
-  background: var(--bg-subtle);
-  border-radius: var(--radius-inner);
-  padding: 12px 14px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  font-size: 0.92rem;
-  font-weight: 700;
-  color: var(--text-dark);
-  margin-bottom: 18px;
-}
-
-.station-pill span {
-  color: var(--text-muted);
-  font-size: 0.82rem;
-  display: block;
-  font-weight: 500;
-}
-
-.nav-section-title {
-  font-size: 0.8rem;
-  text-transform: uppercase;
-  letter-spacing: 0.5px;
-  font-weight: 700;
-  color: var(--text-muted);
-  margin: 14px 0 8px 10px;
-}
-
-/* Sidebar Footer & AI/Bot Status */
+/* Sidebar Footer */
 .sidebar-footer {
   margin-top: auto;
   display: flex;
   flex-direction: column;
   gap: 10px;
   padding-top: 14px;
-}
-
-.bot-status-card {
-  background: var(--accent-yellow);
-  border-radius: var(--radius-inner);
-  padding: 12px 14px;
-  color: var(--dark-pill);
-}
-
-.bot-status-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  font-size: 0.82rem;
-  font-weight: 700;
-}
-
-.bot-status-sub {
-  font-size: 0.72rem;
-  font-weight: 600;
-  opacity: 0.8;
-  margin-top: 2px;
 }
 
 .admin-profile-pill {
@@ -237,48 +182,11 @@ video {
   letter-spacing: -0.4px;
 }
 
-.page-title-block p {
-  font-size: 0.96rem;
-  color: var(--text-muted);
-  margin-top: 3px;
-}
-
 .top-bar-actions {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 8px;
-}
-
-.search-pill {
-  position: relative;
-  display: flex;
-  align-items: center;
-}
-
-.search-pill .fa-svg-icon {
-  position: absolute;
-  left: 15px;
-  color: var(--text-muted);
-  pointer-events: none;
-}
-
-.search-input-pill {
-  background: var(--bg-surface);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-pill);
-  padding: 10px 16px 10px 40px;
-  font-size: 0.95rem;
-  width: 240px;
-  max-width: 100%;
-  box-shadow: var(--shadow-soft);
-  outline: none;
-  transition: border-color 0.15s;
-  font-family: inherit;
-}
-
-.search-input-pill:focus {
-  border-color: #cbd5e1;
 }
 
 .action-pill-btn {
@@ -409,11 +317,6 @@ video {
   color: var(--text-dark);
 }
 
-.bento-subtitle {
-  font-size: 0.92rem;
-  color: var(--text-muted);
-}
-
 /* Pipeline Stage Cards */
 .pipeline-grid {
   display: grid;
@@ -467,11 +370,6 @@ video {
   color: var(--text-dark);
 }
 
-.stage-label {
-  font-size: 0.75rem;
-  color: var(--text-muted);
-}
-
 /* 3-Column Bento Lower Grid */
 .bento-lower-grid {
   display: grid;
@@ -479,7 +377,7 @@ video {
   gap: 14px;
 }
 
-/* Generic responsive grids (minmax(0, …) keeps wide children from blowing out the track) */
+/* minmax(0, …) keeps wide children from blowing out the grid track */
 .two-col-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -639,11 +537,6 @@ td code {
 
 .text-ok {
   color: var(--success);
-  font-weight: 700;
-}
-
-.text-bad {
-  color: var(--danger);
   font-weight: 700;
 }
 

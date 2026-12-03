@@ -1,63 +1,57 @@
 /**
- * Core HTTP API Client Module
- * Centralizes REST API calls and attaches Bearer auth token when available.
+ * REST client for /api/v1. Attaches the session's Bearer token to every call.
+ * Depends on: core/auth-session.js
  */
 window.SmartApi = (() => {
   const API_BASE = "/api/v1";
 
-  function getAuthHeaders(extra = {}) {
-    const headers = { ...extra };
-    try {
-      const raw = localStorage.getItem("smartlocker_session");
-      if (raw) {
-        const session = JSON.parse(raw);
-        if (session && session.token) {
-          headers["Authorization"] = `Bearer ${session.token}`;
-        }
-      }
-    } catch (_) {
-      // ignore storage errors
-    }
-    return headers;
+  function errorMessage(data, status) {
+    const detail = data && typeof data === "object" ? data.detail || data.message : null;
+    if (typeof detail === "string") return detail;
+    if (Array.isArray(detail)) return detail.map((d) => d.msg || JSON.stringify(d)).join("; ");
+    return `Yêu cầu thất bại (HTTP ${status})`;
   }
 
-  async function request(path, options = {}) {
-    const isFormData = options.body instanceof FormData;
-    const baseHeaders = isFormData ? {} : { "Content-Type": "application/json" };
-    const headers = getAuthHeaders({ ...baseHeaders, ...(options.headers || {}) });
+  /**
+   * Resolves with { ok, status, data } for any HTTP status; rejects only on
+   * network failure. Use when the caller needs non-2xx responses as data.
+   */
+  async function send(method, path, body) {
+    const headers = {};
+    const token = window.SmartAuth.getToken();
+    if (token) headers.Authorization = `Bearer ${token}`;
 
-    const res = await fetch(`${API_BASE}${path}`, {
-      ...options,
-      headers,
-    });
+    let payload;
+    if (body instanceof FormData) {
+      payload = body;
+    } else if (body !== undefined) {
+      headers["Content-Type"] = "application/json";
+      payload = JSON.stringify(body);
+    }
 
-    const contentType = res.headers.get("content-type") || "";
-    const data = contentType.includes("application/json") ? await res.json() : await res.text();
+    const res = await fetch(`${API_BASE}${path}`, { method, headers, body: payload });
+    const text = await res.text();
+    const isJson = (res.headers.get("content-type") || "").includes("application/json");
+    return { ok: res.ok, status: res.status, data: isJson && text ? JSON.parse(text) : text };
+  }
 
+  /** Resolves with the response body; throws an Error carrying .status and .data on non-2xx. */
+  async function request(method, path, body) {
+    const res = await send(method, path, body);
     if (!res.ok) {
-      const message =
-        (data && typeof data === "object" && (data.detail || data.message)) ||
-        `Yêu cầu thất bại (HTTP ${res.status})`;
-      const error = new Error(message);
+      const error = new Error(errorMessage(res.data, res.status));
       error.status = res.status;
-      error.data = data;
+      error.data = res.data;
       throw error;
     }
-    return data;
+    return res.data;
   }
 
   return {
-    API_BASE,
-    get: (path) => request(path, { method: "GET" }),
-    post: (path, body) =>
-      request(path, {
-        method: "POST",
-        body: body instanceof FormData ? body : JSON.stringify(body),
-      }),
-    patch: (path, body) =>
-      request(path, {
-        method: "PATCH",
-        body: body ? JSON.stringify(body) : undefined,
-      }),
+    send,
+    get: (path) => request("GET", path),
+    post: (path, body) => request("POST", path, body),
+    patch: (path, body) => request("PATCH", path, body),
+    delete: (path) => request("DELETE", path),
   };
 })();

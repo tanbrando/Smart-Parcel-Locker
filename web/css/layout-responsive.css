@@ -1,12 +1,8 @@
-/* ==========================================================================
-   Responsive App Frame Layout
-   - Desktop / Laptop (> 768px): Sidebar positioned on the LEFT
-   - Mobile (<= 768px): Fixed Horizontal Bottom Navigation Bar
-   ========================================================================== */
+/* App frame: left sidebar on desktop, fixed bottom navigation bar at <= 768px. */
 
 .app-container {
   display: flex;
-  flex-direction: row; /* Left Sidebar on Desktop/Laptop */
+  flex-direction: row;
   gap: 18px;
   max-width: 1580px;
   margin: 0 auto;
@@ -167,20 +163,6 @@
     gap: 10px;
   }
 
-  .mobile-logout-btn {
-    background: var(--bg-subtle);
-    border: 1px solid var(--border-subtle);
-    border-radius: var(--radius-pill);
-    padding: 8px 14px;
-    font-size: 0.86rem;
-    font-weight: 700;
-    color: var(--text-dark);
-    cursor: pointer;
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-  }
-
   /* Transform Sidebar into Fixed Horizontal Bottom Menu */
   #sidebarContainer {
     position: fixed;
@@ -207,8 +189,6 @@
   }
 
   .sidebar-brand,
-  .station-pill,
-  .nav-section-title,
   .sidebar-footer,
   .sidebar .nav-link.desktop-only {
     display: none !important;
@@ -291,15 +271,6 @@
 
   .page-title-block h1 {
     font-size: 1.4rem;
-  }
-
-  .top-bar-actions .search-pill {
-    flex: 1 1 200px;
-    min-width: 0;
-  }
-
-  .search-input-pill {
-    width: 100%;
   }
 
   .metrics-strip {

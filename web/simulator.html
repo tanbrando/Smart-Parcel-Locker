@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <title>SmartLocker - Giả lập</title>
-  <link rel="stylesheet" href="/static/css/styles.css">
+  <link rel="stylesheet" href="/static/css/styles.css?v=3">
 </head>
 <body>
 
@@ -24,7 +24,6 @@
       </div>
 
       <div class="two-col-grid">
-        <!-- Telegram Bot -->
         <div class="bento-card">
           <div class="bento-header">
             <div class="bento-title"><span data-fa="paper-plane"></span> Telegram Bot</div>
@@ -62,8 +61,6 @@
 
           <div id="simTgConsole" class="terminal-window" style="display:none;"></div>
         </div>
-
-        <!-- Edge Hardware -->
         <div class="bento-card">
           <div class="bento-header">
             <div class="bento-title"><span data-fa="terminal"></span> Edge (Raspberry Pi)</div>
@@ -101,14 +98,13 @@
     </main>
   </div>
 
-  <script src="/static/js/core/icons.js"></script>
-  <script src="/static/js/common.js"></script>
-  <script src="/static/js/app.js"></script>
-  <script>
-    document.addEventListener("DOMContentLoaded", () => {
-      initSimulatorPage();
-    });
-  </script>
+  <script src="/static/js/core/icons.js?v=3"></script>
+  <script src="/static/js/core/auth-session.js?v=3"></script>
+  <script src="/static/js/core/api.js?v=3"></script>
+  <script src="/static/js/core/ui.js?v=3"></script>
+  <script src="/static/js/core/layout.js?v=3"></script>
+  <script src="/static/js/admin/shell.js?v=3"></script>
+  <script src="/static/js/admin/simulator.js?v=3"></script>
 </body>
 </html>
 

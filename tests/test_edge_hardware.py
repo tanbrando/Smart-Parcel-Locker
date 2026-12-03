@@ -1,31 +1,7 @@
-"""
-Hardware Unit & Contract Tests for Ultrasonic Sensor and Servo Lock [Person 2].
-Covers:
-- Ultrasonic distance measurement (Median filtering & noise rejection)
-- Baseline calibration
-- Parcel occupancy detection (Debounce & thresholds)
-- Servo door unlock/lock states
-- Door open/closed sensing
-- lock_if_occupied decision logic:
-    * Door open -> DOOR_OPEN (no lock)
-    * Door closed + Parcel present -> LOCKED
-    * Door closed + Empty locker -> EMPTY_NOT_LOCKED (remains unlocked)
-"""
+"""HC-SR04 ultrasonic sensor and servo lock (mock mode): filtering, occupancy, lock decisions, pinout."""
 from contracts.schemas import LockState, LockDecision, OccupancyResult
-from edge.hardware.ultrasonic_sensor import (
-    UltrasonicSensor,
-    measure_distance_cm,
-    calibrate_empty_baseline,
-    is_locker_occupied,
-)
-from edge.hardware.servo_lock import (
-    ServoLockController,
-    unlock_door,
-    lock_door,
-    is_door_closed,
-    get_lock_state,
-    lock_if_occupied,
-)
+from edge.hardware.ultrasonic_sensor import UltrasonicSensor, measure_distance_cm, is_locker_occupied
+from edge.hardware.servo_lock import ServoLockController, unlock_door, lock_door, is_door_closed, get_lock_state
 
 
 def test_ultrasonic_mock_distance_and_filtering():
@@ -85,29 +61,25 @@ def test_lock_if_occupied_logic():
     lock = ServoLockController(mock_mode=True)
     sensor = UltrasonicSensor(mock_mode=True, baseline_empty_cm=35.0, occupied_margin_cm=1.0)
 
-    # Inject mock sensor into global singleton
-    import edge.hardware.ultrasonic_sensor as us_mod
-    us_mod._default_ultrasonic_sensor = sensor
-
     # --- Case 1: Door is physically OPEN ---
     lock.unlock_door(1)
     lock.set_mock_door_closed(False, locker_id=1)
     sensor.set_mock_distance(15.0, locker_id=1)  # Parcel is inside but door is open
-    decision = lock.lock_if_occupied(locker_id=1)
+    decision = lock.lock_if_occupied(locker_id=1, sensor=sensor)
     assert decision == LockDecision.DOOR_OPEN
     assert lock.get_lock_state(1) == LockState.UNLOCKED
 
     # --- Case 2: Door CLOSED + Parcel PRESENT (delta >= 1.0cm) -> LOCK ---
     lock.set_mock_door_closed(True, locker_id=1)
     sensor.set_mock_distance(33.8, locker_id=1)  # 1.2cm delta >= 1.0cm
-    decision = lock.lock_if_occupied(locker_id=1)
+    decision = lock.lock_if_occupied(locker_id=1, sensor=sensor)
     assert decision == LockDecision.LOCKED
     assert lock.get_lock_state(1) == LockState.LOCKED
 
     # --- Case 3: Door CLOSED + EMPTY (No Parcel) -> REMAIN UNLOCKED ---
     lock.set_mock_door_closed(True, locker_id=1)
     sensor.set_mock_distance(34.6, locker_id=1)  # 0.4cm delta < 1.0cm -> Empty
-    decision = lock.lock_if_occupied(locker_id=1)
+    decision = lock.lock_if_occupied(locker_id=1, sensor=sensor)
     assert decision == LockDecision.EMPTY_NOT_LOCKED
     assert lock.get_lock_state(1) == LockState.UNLOCKED
 
@@ -158,7 +130,7 @@ def test_four_lockers_supported():
     sensor = UltrasonicSensor(mock_mode=True, baseline_empty_cm=35.0, occupied_margin_cm=5.0)
     assert sorted(lock.servo_pins.keys()) == [1, 2, 3, 4]
     assert sorted(lock.door_switch_pins.keys()) == [1, 2, 3, 4]
-    assert sorted(sensor.trig_pins.keys()) == [1, 2, 3, 4]
+    assert isinstance(sensor.trig_pin, int)  # one shared TRIG pin
     assert sorted(sensor.echo_pins.keys()) == [1, 2, 3, 4]
 
     # Verify locker 4 works end-to-end
@@ -181,7 +153,7 @@ def test_no_gpio_pin_conflicts():
 def test_fsm_sends_ultrasonic_distance_to_server():
     """Ensures FSM passes real HC-SR04 distance_cm and empty_distance_cm to confirm_deposit."""
     from unittest.mock import MagicMock, patch
-    from contracts.schemas import DepositConfirmationResponse, LockerAuth, OrderStatus
+    from contracts.schemas import DepositConfirmationResponse, OrderStatus, PackageVerificationResponse
     from edge.core.api_client import EdgeApiClient
     from edge.core.fsm import LockerStateMachine
 
@@ -191,7 +163,9 @@ def test_fsm_sends_ultrasonic_distance_to_server():
     lock.set_mock_door_closed(True, locker_id=2)
 
     mock_api = MagicMock(spec=EdgeApiClient)
-    mock_api.request_door_unlock.return_value = LockerAuth(is_allowed=True, locker_id=2, order_id=99)
+    mock_api.request_door_unlock.return_value = PackageVerificationResponse(
+        action="UNLOCK_DOOR", locker_number=2, order_id=99
+    )
     mock_api.confirm_deposit.return_value = DepositConfirmationResponse(
         success=True,
         status=OrderStatus.STORED,
@@ -207,7 +181,6 @@ def test_fsm_sends_ultrasonic_distance_to_server():
     mock_api.confirm_deposit.assert_called_once_with(
         order_id=99,
         locker_number=2,
-        delta_weight=0,
         distance_cm=13.5,
         empty_distance_cm=35.0,
     )
@@ -234,22 +207,3 @@ def test_partial_hardware_mode_ultrasonic_disabled_and_active_lockers():
     assert lock.active_lockers == [3, 4]
     assert lock.unlock_door(3) is True
     assert lock.lock_door(4) is True
-
-
-
-
-if __name__ == "__main__":
-    tests = [
-        test_ultrasonic_mock_distance_and_filtering,
-        test_ultrasonic_occupancy_decision,
-        test_ultrasonic_baseline_calibration,
-        test_servo_lock_state_transitions,
-        test_lock_if_occupied_logic,
-        test_module_level_convenience_functions,
-        test_four_lockers_supported,
-    ]
-    print(f"Running {len(tests)} Ultrasonic & Servo Hardware tests...\n")
-    for t in tests:
-        t()
-        print(f"  [PASS] {t.__name__}")
-    print("\nAll Ultrasonic & Servo tests passed successfully!")

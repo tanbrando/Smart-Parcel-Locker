@@ -1,6 +1,4 @@
-/* ==========================================================================
-   Reusable UI Components: Cards, OTP Box, Switch, Toast, Filter Pills
-   ========================================================================== */
+/* Reusable components: icon buttons, filter pills, order cards, OTP box, toggle, toast. */
 
 /* Icon-only Button (always pair with title + aria-label) */
 .icon-btn {

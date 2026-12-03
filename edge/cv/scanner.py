@@ -1,8 +1,4 @@
-"""
-Package Scanner Module [Person 1 - Quốc].
-Handles camera frame capture (supporting Test Image mode and Raspberry Pi CSI / USB Camera mode),
-1D/2D Barcode & QR decoding (pyzbar), and lightweight PaddleOCR weight extraction on parcel labels.
-"""
+"""Waybill scanner: camera capture (test image / CSI / USB), barcode-QR decoding and OCR fallback."""
 import os
 import time
 import logging
@@ -18,12 +14,12 @@ from edge.config import (
     CAMERA_FRAME_WIDTH,
     CAMERA_FRAME_HEIGHT,
     CAMERA_MODE,
-    CAMERA_PREVIEW,
     USE_CSI_CAMERA,
     DEFAULT_TEST_CAMERA_IMAGE,
     MOCK_HARDWARE,
     SCAN_TIMEOUT_SECONDS,
 )
+from edge.cv.gui import can_show_gui, preview_requested
 from edge.cv.ocr_utils import (
     extract_tracking_number,
     extract_weight_grams,
@@ -61,21 +57,6 @@ def build_gstreamer_csi_pipeline(
 PREVIEW_WINDOW_TITLE = "Smart Parcel Locker - Waybill Scanner"
 
 
-def _can_show_gui() -> bool:
-    """Checks whether OpenCV GUI windows (cv2.imshow) can be opened in this session."""
-    if not OPENCV_AVAILABLE:
-        return False
-    if os.name != "nt" and not os.environ.get("DISPLAY"):
-        return False
-    try:
-        ui_fw = getattr(cv2, "currentUIFramework", None)
-        if callable(ui_fw) and not ui_fw():
-            return False
-    except Exception:
-        return False
-    return True
-
-
 class PackageScanner:
     """
     Captures parcel label image (from test image in 'test' mode or Raspberry Pi CSI/USB camera in 'raspberry' mode),
@@ -100,10 +81,7 @@ class PackageScanner:
             self.mode = "test" if self.mock_mode else CAMERA_MODE
         self.test_image_path = test_image_path
         self.use_csi = use_csi
-        if show_preview is None:
-            self.show_preview = os.getenv("CAMERA_PREVIEW", str(CAMERA_PREVIEW)).lower() in ("true", "1", "yes")
-        else:
-            self.show_preview = bool(show_preview)
+        self.show_preview = preview_requested() if show_preview is None else bool(show_preview)
         self._cap = None
         self._picam2 = None
 
@@ -332,7 +310,7 @@ class PackageScanner:
                 return self.scan_from_image(self.test_image_path)
             return MOCK_SCAN_VALID_SPX
 
-        preview_active = self.show_preview and _can_show_gui()
+        preview_active = self.show_preview and can_show_gui()
         if self.show_preview and not preview_active:
             logger.warning("CAMERA_PREVIEW=true requested, but no GUI/DISPLAY available. Running headless.")
 
@@ -390,16 +368,7 @@ class PackageScanner:
                 return result
 
         logger.warning("Scanning timed out after %.1fs without finding a valid code.", timeout)
-        return ScanResult(
-            tracking_number=None,
-            raw_text="",
-            barcode_type=None,
-            weight_declared=None,
-            success=False,
-            error_code="TIMEOUT",
-            confidence=0.0,
-            timestamp=datetime.now(timezone.utc),
-        )
+        return ScanResult(error_code="TIMEOUT", confidence=0.0)
 
     def scan_to_json_dict(
         self,

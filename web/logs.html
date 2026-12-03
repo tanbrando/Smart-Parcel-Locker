@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <title>SmartLocker - Nhật ký</title>
-  <link rel="stylesheet" href="/static/css/styles.css">
+  <link rel="stylesheet" href="/static/css/styles.css?v=3">
 </head>
 <body>
 
@@ -17,7 +17,7 @@
           <h1>Nhật ký</h1>
         </div>
         <div class="top-bar-actions">
-          <button onclick="initLogsPage()" class="icon-btn" title="Làm mới" aria-label="Làm mới">
+          <button onclick="refreshLogsPage()" class="icon-btn" title="Làm mới" aria-label="Làm mới">
             <span data-fa="rotate-right"></span>
           </button>
         </div>
@@ -44,14 +44,13 @@
     </main>
   </div>
 
-  <script src="/static/js/core/icons.js"></script>
-  <script src="/static/js/common.js"></script>
-  <script src="/static/js/app.js"></script>
-  <script>
-    document.addEventListener("DOMContentLoaded", () => {
-      initLogsPage();
-    });
-  </script>
+  <script src="/static/js/core/icons.js?v=3"></script>
+  <script src="/static/js/core/auth-session.js?v=3"></script>
+  <script src="/static/js/core/api.js?v=3"></script>
+  <script src="/static/js/core/ui.js?v=3"></script>
+  <script src="/static/js/core/layout.js?v=3"></script>
+  <script src="/static/js/admin/shell.js?v=3"></script>
+  <script src="/static/js/admin/logs.js?v=3"></script>
 </body>
 </html>
 

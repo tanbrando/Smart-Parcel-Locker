@@ -1,6 +1,4 @@
-/* ==========================================================================
-   Auth Login Page & User Portal (Upload, Interactive Multi-Angle Face ID HUD)
-   ========================================================================== */
+/* Login page and user portal (upload tab, multi-angle Face ID studio). */
 
 /* Login Page */
 .auth-shell {
@@ -259,27 +257,6 @@
 
 .tel-dot.warn {
   background: rgba(217, 119, 6, 0.92);
-}
-
-.face-countdown-overlay {
-  position: absolute;
-  top: 12px;
-  right: 12px;
-  width: 40px;
-  height: 40px;
-  border-radius: 50%;
-  background: rgba(21, 128, 61, 0.92);
-  color: #ffffff;
-  font-size: 1.15rem;
-  font-weight: 800;
-  display: none;
-  align-items: center;
-  justify-content: center;
-  z-index: 1;
-}
-
-.face-countdown-overlay.show {
-  display: flex;
 }
 
 .face-prompt-pill {

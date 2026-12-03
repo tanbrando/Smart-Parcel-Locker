@@ -1,12 +1,7 @@
-/**
- * Login Page Controller (User & Admin Authentication)
- */
 document.addEventListener("DOMContentLoaded", () => {
-  // If already logged in, redirect to appropriate workspace
   const existing = window.SmartAuth.getSession();
-  if (existing && existing.user) {
-    const role = (existing.user.role || "USER").toUpperCase();
-    window.location.href = role === "ADMIN" ? "/" : "/portal";
+  if (existing) {
+    window.location.href = window.SmartAuth.homePath(existing.user);
     return;
   }
 
@@ -16,7 +11,11 @@ document.addEventListener("DOMContentLoaded", () => {
   const errorBox = document.getElementById("loginErrorBox");
   const submitBtn = document.getElementById("loginSubmitBtn");
 
-  // Demo quick-fill buttons
+  const showError = (message) => {
+    errorBox.textContent = message;
+    errorBox.style.display = "block";
+  };
+
   document.querySelectorAll("[data-demo-phone]").forEach((btn) => {
     btn.addEventListener("click", () => {
       phoneInput.value = btn.getAttribute("data-demo-phone") || "";
@@ -25,33 +24,28 @@ document.addEventListener("DOMContentLoaded", () => {
     });
   });
 
-  if (form) {
-    form.addEventListener("submit", async (e) => {
-      e.preventDefault();
-      errorBox.style.display = "none";
-      const phone = phoneInput.value.trim();
-      const password = passwordInput.value;
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    errorBox.style.display = "none";
+    const phone = phoneInput.value.trim();
+    const password = passwordInput.value;
 
-      if (!phone || !password) {
-        errorBox.textContent = "Vui lòng nhập đầy đủ số điện thoại và mật khẩu.";
-        errorBox.style.display = "block";
-        return;
-      }
+    if (!phone || !password) {
+      showError("Vui lòng nhập đầy đủ số điện thoại và mật khẩu.");
+      return;
+    }
 
-      submitBtn.disabled = true;
-      submitBtn.textContent = "Đang xác thực...";
-
-      try {
-        const res = await window.SmartApi.post("/auth/login", { phone, password });
-        window.SmartAuth.saveSession(res);
-        window.location.href = res.redirect_url || "/portal";
-      } catch (err) {
-        errorBox.textContent = err.message || "Đăng nhập thất bại. Vui lòng thử lại.";
-        errorBox.style.display = "block";
-      } finally {
-        submitBtn.disabled = false;
-        submitBtn.textContent = "Đăng Nhập";
-      }
-    });
-  }
+    submitBtn.disabled = true;
+    submitBtn.textContent = "Đang xác thực...";
+    try {
+      const res = await window.SmartApi.post("/auth/login", { phone, password });
+      window.SmartAuth.saveSession(res);
+      window.location.href = res.redirect_url || "/portal";
+    } catch (err) {
+      showError(err.message || "Đăng nhập thất bại. Vui lòng thử lại.");
+    } finally {
+      submitBtn.disabled = false;
+      submitBtn.textContent = "Đăng Nhập";
+    }
+  });
 });

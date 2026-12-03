@@ -1,6 +1,7 @@
-"""
-SQLAlchemy ORM Models: User, Locker, Order, and AccessLog [Person 4].
-Strict schema implementation adhering to the IoT Smart Parcel Locker specification.
+"""SQLAlchemy ORM models.
+
+Weight columns (lockers.current_weight/max_weight, orders.actual_weight) are left over from the
+load-cell design. They are kept so existing SQLite files keep working, but nothing writes them now.
 """
 import json
 from datetime import datetime, timezone
@@ -17,7 +18,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import relationship
 
-from contracts.schemas import LockerStatus, OrderStatus
+from contracts.schemas import DEFAULT_EMPTY_DISTANCE_CM, LockerStatus, OrderStatus
 from server.db.session import Base
 
 
@@ -58,8 +59,8 @@ class Locker(Base):
     locker_number = Column(Integer, unique=True, index=True, nullable=False)
     current_weight = Column(Integer, default=0, nullable=False)
     max_weight = Column(Integer, default=5000, nullable=False)
-    current_distance_cm = Column(Float, default=35.0, nullable=True)
-    empty_distance_cm = Column(Float, default=35.0, nullable=False)
+    current_distance_cm = Column(Float, default=DEFAULT_EMPTY_DISTANCE_CM, nullable=True)
+    empty_distance_cm = Column(Float, default=DEFAULT_EMPTY_DISTANCE_CM, nullable=False)
     status = Column(SAEnum(LockerStatus), default=LockerStatus.EMPTY, nullable=False)
     updated_at = Column(
         DateTime,
@@ -102,7 +103,7 @@ class AccessLog(Base):
     id = Column(Integer, primary_key=True, autoincrement=True)
     locker_id = Column(Integer, ForeignKey("lockers.id", ondelete="SET NULL"), nullable=True)
     order_id = Column(Integer, ForeignKey("orders.id", ondelete="SET NULL"), nullable=True)
-    action = Column(String(50), nullable=False)  # SHIPPER_SCAN, DOOR_OPEN, WEIGHT_CHECK_FAIL, OTP_FAIL, COLLECTED
+    action = Column(String(50), nullable=False)  # AccessAction value or OTA_* event
     details = Column(Text, nullable=True)
     created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
 

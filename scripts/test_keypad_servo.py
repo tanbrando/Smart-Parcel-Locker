@@ -27,35 +27,14 @@ from edge.config import (
 )
 from edge.core.keypad import KEYPAD_MATRIX, KeypadReader
 from edge.hardware.servo_lock import ServoLockController
-
-
-def _upsert_env(env_path: Path, updates: dict):
-    lines = env_path.read_text(encoding="utf-8").splitlines() if env_path.exists() else []
-    seen = set()
-    out = []
-    for line in lines:
-        s = line.strip()
-        if s and not s.startswith("#") and "=" in s:
-            k = s.split("=", 1)[0].strip()
-            if k in updates:
-                out.append(f"{k}={updates[k]}")
-                seen.add(k)
-                continue
-        out.append(line)
-    for k, v in updates.items():
-        if k not in seen:
-            out.append(f"{k}={v}")
-    env_path.write_text("\n".join(out) + "\n", encoding="utf-8")
+from scripts.env_sync import EDGE_ENV, ensure_env_files, upsert_env
 
 
 def prepare_full_partial_mode():
     """Configures edge/.env and SQLite DB so `./run_all.sh` uses Keypad + Servos 3 & 4 only."""
-    edge_env = REPO_ROOT / "edge" / ".env"
-    if not edge_env.exists() and (REPO_ROOT / "edge" / ".env.example").exists():
-        edge_env.write_text((REPO_ROOT / "edge" / ".env.example").read_text(encoding="utf-8"), encoding="utf-8")
-
-    _upsert_env(
-        edge_env,
+    ensure_env_files()
+    upsert_env(
+        EDGE_ENV,
         {
             "MOCK_HARDWARE": "false",
             "CAMERA_MODE": "test",
@@ -65,11 +44,11 @@ def prepare_full_partial_mode():
         },
     )
 
-    from server.main import init_database_tables
+    from server.db.init_db import init_database
     from server.db.session import SessionLocal
     from server.db.models import Locker, Order, User
 
-    init_database_tables()
+    init_database()
     db = SessionLocal()
     try:
         # Put Lockers 1 & 2 into MAINTENANCE, ensure Lockers 3 & 4 are EMPTY
@@ -78,7 +57,6 @@ def prepare_full_partial_mode():
                 locker.status = LockerStatus.MAINTENANCE
             elif locker.locker_number in (3, 4):
                 locker.status = LockerStatus.EMPTY
-                locker.current_weight = 0
                 locker.current_distance_cm = locker.empty_distance_cm or 35.0
 
         # Ensure a sample REGISTERED order exists matching edge/test/cameras/shopee.jpg
@@ -120,9 +98,8 @@ def prepare_full_partial_mode():
 
 def restore_full_mode():
     """Restores full 4-locker & sensor config in edge/.env and SQLite DB."""
-    edge_env = REPO_ROOT / "edge" / ".env"
-    _upsert_env(
-        edge_env,
+    upsert_env(
+        EDGE_ENV,
         {
             "MOCK_HARDWARE": "false",
             "CAMERA_MODE": "raspberry",
@@ -131,16 +108,15 @@ def restore_full_mode():
             "ACTIVE_LOCKER_IDS": "1,2,3,4",
         },
     )
-    from server.main import init_database_tables
+    from server.db.init_db import init_database
     from server.db.session import SessionLocal
     from server.db.models import Locker
 
-    init_database_tables()
+    init_database()
     db = SessionLocal()
     try:
         for locker in db.query(Locker).all():
             locker.status = LockerStatus.EMPTY
-            locker.current_weight = 0
             locker.current_distance_cm = locker.empty_distance_cm or 35.0
         db.commit()
     finally:

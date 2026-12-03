@@ -4,15 +4,13 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <title>SmartLocker - Cổng Người Dùng</title>
-  <link rel="stylesheet" href="/static/css/styles.css">
+  <link rel="stylesheet" href="/static/css/styles.css?v=3">
 </head>
 <body>
   <div class="app-container">
-    <!-- Left sidebar on desktop, fixed bottom menu on mobile -->
     <div id="sidebarContainer"></div>
 
     <main class="main-content">
-      <!-- Compact Mobile Header -->
       <div class="mobile-top-header">
         <div class="mobile-top-user">
           <div class="brand-badge">PL</div>
@@ -25,8 +23,6 @@
           <span data-fa="right-from-bracket"></span>
         </button>
       </div>
-
-      <!-- Top Bar -->
       <div class="top-bar">
         <div class="page-title-block">
           <h1>Xin chào, <span id="portalUserName">Khách hàng</span></h1>
@@ -37,8 +33,6 @@
           </button>
         </div>
       </div>
-
-      <!-- TAB 1: ORDERS -->
       <section id="tab-orders" class="portal-tab-panel active">
         <div class="metrics-strip">
           <div class="metric-card">
@@ -76,8 +70,6 @@
           </div>
         </div>
       </section>
-
-      <!-- TAB 2: UPLOAD ORDER SCREENSHOT -->
       <section id="tab-upload" class="portal-tab-panel">
         <div class="form-card">
           <div class="bento-title" style="margin-bottom:14px;">Gửi ảnh đơn hàng</div>
@@ -98,8 +90,6 @@
           <div id="orderUploadResult" style="display:none; margin-top:14px;"></div>
         </div>
       </section>
-
-      <!-- TAB 3: FACE ID -->
       <section id="tab-faceid" class="portal-tab-panel">
         <div class="bento-card">
           <div class="face-header">
@@ -124,7 +114,6 @@
                 <span id="telFrame" class="tel-dot" title="Căn khung"><span data-fa="crosshairs"></span></span>
                 <span id="telStable" class="tel-dot" title="Giữ yên"><span data-fa="hand"></span></span>
               </div>
-              <div id="faceCountdownBadge" class="face-countdown-overlay">3</div>
               <div id="facePromptPill" class="face-prompt-pill"></div>
 
               <button type="button" id="faceStartCameraBtn" class="face-start-overlay" title="Bật camera" aria-label="Bật camera">
@@ -157,8 +146,6 @@
           <canvas id="faceAnalysisCanvas" hidden></canvas>
         </div>
       </section>
-
-      <!-- TAB 4: NOTIFICATIONS & OTP -->
       <section id="tab-notifications" class="portal-tab-panel">
         <div class="bento-card">
           <div class="bento-header" style="margin-bottom:14px;">
@@ -172,13 +159,15 @@
     </main>
   </div>
 
-  <script src="/static/js/core/icons.js?v=2"></script>
-  <script src="/static/js/core/api.js?v=2"></script>
-  <script src="/static/js/core/auth-session.js?v=2"></script>
-  <script src="/static/js/portal/orders-tab.js?v=2"></script>
-  <script src="/static/js/portal/upload-tab.js?v=2"></script>
-  <script src="/static/js/portal/face-id-tab.js?v=2"></script>
-  <script src="/static/js/portal/notifications-tab.js?v=2"></script>
-  <script src="/static/js/portal/portal-main.js?v=2"></script>
+  <script src="/static/js/core/icons.js?v=3"></script>
+  <script src="/static/js/core/auth-session.js?v=3"></script>
+  <script src="/static/js/core/api.js?v=3"></script>
+  <script src="/static/js/core/ui.js?v=3"></script>
+  <script src="/static/js/core/layout.js?v=3"></script>
+  <script src="/static/js/portal/orders-tab.js?v=3"></script>
+  <script src="/static/js/portal/upload-tab.js?v=3"></script>
+  <script src="/static/js/portal/face-id-tab.js?v=3"></script>
+  <script src="/static/js/portal/notifications-tab.js?v=3"></script>
+  <script src="/static/js/portal/portal-main.js?v=3"></script>
 </body>
 </html>
