@@ -35,12 +35,14 @@ def get_current_app_version() -> str:
 
 
 def get_ota_signing_key() -> str:
-    """Returns shared HMAC signing secret for OTA releases."""
+    """Returns shared HMAC signing secret for OTA releases (env -> Settings/.env -> SECRET_KEY)."""
     env_key = os.getenv("OTA_SIGNING_KEY", "").strip()
     if env_key:
         return env_key
     try:
         from server.core.config import settings
+        if settings.OTA_SIGNING_KEY:
+            return settings.OTA_SIGNING_KEY
         return settings.SECRET_KEY
     except Exception:
         return "smart-parcel-locker-ota-default-key"
@@ -51,6 +53,12 @@ def get_ota_agent_key() -> str:
     env_key = os.getenv("OTA_AGENT_KEY", "").strip()
     if env_key:
         return env_key
+    try:
+        from server.core.config import settings
+        if settings.OTA_AGENT_KEY:
+            return settings.OTA_AGENT_KEY
+    except Exception:
+        pass
     return get_ota_signing_key()
 
 
@@ -145,26 +153,27 @@ def validate_zip_archive(
 
 
 def safe_extract_zip(zip_path: Path, dest_dir: Path) -> None:
-    """Safely extracts a validated ZIP archive into dest_dir."""
+    """Safely extracts a validated ZIP archive into dest_dir with actual byte-count enforcement."""
     ok, reason, _ = validate_zip_archive(zip_path)
     if not ok:
         raise ValueError(reason)
 
     dest_root = dest_dir.resolve()
     dest_root.mkdir(parents=True, exist_ok=True)
+    total_written = 0
 
     with zipfile.ZipFile(zip_path, "r") as zf:
         for info in zf.infolist():
             rel_name = info.filename.replace("\\", "/")
             if not rel_name or rel_name.endswith("/"):
                 target_dir = (dest_root / rel_name).resolve()
-                if not str(target_dir).startswith(str(dest_root)):
+                if not target_dir.is_relative_to(dest_root):
                     raise ValueError(f"Unsafe directory path: {info.filename}")
                 target_dir.mkdir(parents=True, exist_ok=True)
                 continue
 
             target_path = (dest_root / rel_name).resolve()
-            if not str(target_path).startswith(str(dest_root)):
+            if not target_path.is_relative_to(dest_root):
                 raise ValueError(f"Unsafe file path: {info.filename}")
             target_path.parent.mkdir(parents=True, exist_ok=True)
             with zf.open(info, "r") as src, target_path.open("wb") as dst:
@@ -172,4 +181,7 @@ def safe_extract_zip(zip_path: Path, dest_dir: Path) -> None:
                     chunk = src.read(65536)
                     if not chunk:
                         break
+                    total_written += len(chunk)
+                    if total_written > MAX_UNZIPPED_BYTES:
+                        raise ValueError("Tổng dung lượng giải nén vượt quá giới hạn an toàn (zip bomb).")
                     dst.write(chunk)

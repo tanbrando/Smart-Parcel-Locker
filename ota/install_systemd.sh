@@ -40,29 +40,34 @@ for dir in "${SHARED_DIRS[@]}"; do
     ln -sfn "$BASE/shared/$dir" "$RELEASE/$dir"
 done
 
-# Agent nằm ngoài releases/ để vẫn chạy được khi rollback.
+# Agent và ota_service nằm ngoài releases/ để vẫn chạy được khi current/ bị lỗi cần rollback.
 cp "$SRC/ota/agent.py" "$AGENT_DIR/agent.py"
+cp "$SRC/server/services/ota_service.py" "$AGENT_DIR/ota_service.py"
 
-write_unit() {  # write_unit <name> <description> <workdir> <exec> [extra Environment=...]
-    local name="$1" desc="$2" workdir="$3" exec_start="$4"; shift 4
+write_unit() {  # write_unit <name> <description> <workdir> <pythonpath> <exec> [extra Environment=...]
+    local name="$1" desc="$2" workdir="$3" pypath="$4" exec_start="$5"; shift 5
     {
         printf '[Unit]\nDescription=%s\nAfter=%s\n\n[Service]\n' "$desc" "${UNIT_AFTER:-network-online.target}"
         printf 'User=%s\nWorkingDirectory=%s\n' "$APP_USER" "$workdir"
-        printf 'Environment=PYTHONPATH=%s/current\nEnvironment=PYTHONUNBUFFERED=1\n' "$BASE"
+        printf 'Environment=PYTHONPATH=%s\nEnvironment=PYTHONUNBUFFERED=1\n' "$pypath"
+        if [ -n "${UNIT_ENV_FILE:-}" ]; then
+            printf 'EnvironmentFile=-%s\n' "$UNIT_ENV_FILE"
+        fi
         for env in "$@"; do printf 'Environment=%s\n' "$env"; done
         printf 'ExecStart=%s\nRestart=always\nRestartSec=3\n\n[Install]\nWantedBy=multi-user.target\n' "$exec_start"
     } | sudo tee "/etc/systemd/system/$name.service" >/dev/null
 }
 PY="$BASE/.venv/bin/python -u"
-write_unit smart-locker-server "Smart Parcel Locker server" "$BASE/current" \
+write_unit smart-locker-server "Smart Parcel Locker server" "$BASE/current" "$BASE/current" \
     "$BASE/.venv/bin/uvicorn server.main:app --host 0.0.0.0 --port 8000"
-UNIT_AFTER=smart-locker-server.service write_unit smart-locker-edge "Smart Parcel Locker edge controller" "$BASE/current" \
+UNIT_AFTER=smart-locker-server.service write_unit smart-locker-edge "Smart Parcel Locker edge controller" "$BASE/current" "$BASE/current" \
     "$PY $BASE/current/edge/main.py" SERVER_API_URL=http://127.0.0.1:8000
-write_unit smart-locker-ota "Smart Parcel Locker OTA agent" "$AGENT_DIR" \
+UNIT_ENV_FILE="$BASE/shared/server/.env" write_unit smart-locker-ota "Smart Parcel Locker OTA agent" "$AGENT_DIR" "$AGENT_DIR" \
     "$PY $AGENT_DIR/agent.py" "OTA_BASE_DIR=$BASE" OTA_SERVER_URL=http://127.0.0.1:8000
 
-# Agent chỉ được phép restart đúng 2 service.
-echo "$APP_USER ALL=(root) NOPASSWD: /bin/systemctl restart smart-locker-server.service, /bin/systemctl restart smart-locker-edge.service" \
+# Agent chỉ được phép restart đúng 2 service (hỗ trợ cả /usr/bin/systemctl và /bin/systemctl trên Bookworm).
+SYSTEMCTL_BIN="$(command -v systemctl || echo /usr/bin/systemctl)"
+echo "$APP_USER ALL=(root) NOPASSWD: $SYSTEMCTL_BIN restart smart-locker-server.service, $SYSTEMCTL_BIN restart smart-locker-edge.service, /usr/bin/systemctl restart smart-locker-server.service, /usr/bin/systemctl restart smart-locker-edge.service, /bin/systemctl restart smart-locker-server.service, /bin/systemctl restart smart-locker-edge.service" \
     | sudo tee /etc/sudoers.d/smart-locker-ota >/dev/null
 sudo chmod 0440 /etc/sudoers.d/smart-locker-ota
 

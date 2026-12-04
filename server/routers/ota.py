@@ -3,7 +3,7 @@ import json
 import logging
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Optional
+from typing import Literal, Optional
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
 from fastapi.responses import FileResponse
@@ -40,8 +40,22 @@ class TriggerRollbackRequest(BaseModel):
     target_version: Optional[str] = Field(None, description="Empty = version before the last successful update")
 
 
+OTAJobStatus = Literal[
+    "PENDING",
+    "DOWNLOADING",
+    "VERIFYING",
+    "INSTALLING",
+    "RESTARTING",
+    "HEALTH_CHECK",
+    "SUCCESS",
+    "FAILED",
+    "ROLLED_BACK",
+    "DEVICE_OFFLINE",
+]
+
+
 class AgentJobStatusUpdate(BaseModel):
-    status: str
+    status: OTAJobStatus
     progress: int = Field(0, ge=0, le=100)
     message: str = ""
 
@@ -278,6 +292,11 @@ def trigger_rollback(
             status.HTTP_400_BAD_REQUEST,
             "Không xác định được phiên bản trước để rollback. Hãy chọn phiên bản cụ thể.",
         )
+    if not SEMVER_RE.match(target):
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST,
+            "Phiên bản rollback phải theo định dạng SemVer hợp lệ (ví dụ: 1.0.0).",
+        )
     return _create_job(db, admin, "ROLLBACK", target, None, "OTA_ROLLBACK_START")
 
 
@@ -329,6 +348,11 @@ def agent_report_job_status(job_id: int, payload: AgentJobStatusUpdate, db: Sess
     job = db.get(UpdateJob, job_id)
     if not job:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Không tìm thấy job.")
+    if job.status in TERMINAL_JOB_STATUSES:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            f"Job #{job.id} đã kết thúc với trạng thái {job.status}, không thể cập nhật lại.",
+        )
 
     now = datetime.now(timezone.utc)
     if job.started_at is None and payload.status != "PENDING":

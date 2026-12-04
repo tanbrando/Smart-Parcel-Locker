@@ -16,6 +16,7 @@ Flow:
 import json
 import logging
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -25,19 +26,31 @@ from typing import Callable, Dict, List, Optional
 
 import requests
 
-# Ensure repo imports work when run from /opt/smart-locker-ota or repo root
+# Prefer local ota_service.py (in /opt/smart-locker-ota) so agent is decoupled from `current/`
 SCRIPT_DIR = Path(__file__).resolve().parent
 REPO_ROOT = SCRIPT_DIR.parent
-if str(REPO_ROOT) not in sys.path:
-    sys.path.insert(0, str(REPO_ROOT))
+for p in (str(SCRIPT_DIR), str(REPO_ROOT)):
+    if p not in sys.path:
+        sys.path.insert(0, p)
 
-from server.services.ota_service import (
-    compute_file_sha256,
-    get_ota_agent_key,
-    get_ota_signing_key,
-    safe_extract_zip,
-    verify_release_signature,
-)
+try:
+    from ota_service import (
+        SEMVER_RE,
+        compute_file_sha256,
+        get_ota_agent_key,
+        get_ota_signing_key,
+        safe_extract_zip,
+        verify_release_signature,
+    )
+except ImportError:
+    from server.services.ota_service import (
+        SEMVER_RE,
+        compute_file_sha256,
+        get_ota_agent_key,
+        get_ota_signing_key,
+        safe_extract_zip,
+        verify_release_signature,
+    )
 
 logging.basicConfig(
     level=logging.INFO,
@@ -78,7 +91,7 @@ class OTAAgent:
 
         default_cmds = os.getenv(
             "OTA_RESTART_COMMANDS",
-            "sudo systemctl restart smart-locker-server.service; sudo systemctl restart smart-locker-edge.service",
+            "sudo -n systemctl restart smart-locker-server.service; sudo -n systemctl restart smart-locker-edge.service",
         )
         if restart_commands is not None:
             self.restart_commands = restart_commands
@@ -204,7 +217,17 @@ class OTAAgent:
             return bool(self._restart_fn())
         for cmd in self.restart_commands:
             logger.info("Running restart command: %s", cmd)
-            res = subprocess.run(cmd, shell=True, capture_output=True, text=True)
+            try:
+                res = subprocess.run(
+                    shlex.split(cmd),
+                    shell=False,
+                    capture_output=True,
+                    text=True,
+                    timeout=60,
+                )
+            except (OSError, subprocess.TimeoutExpired) as exc:
+                logger.error("Restart command failed/timed out (%s): %s", cmd, exc)
+                return False
             if res.returncode != 0:
                 logger.error("Restart command failed (%s): %s", cmd, res.stderr.strip())
                 return False
@@ -246,7 +269,20 @@ class OTAAgent:
             logger.info("Cleaning up old release directory: %s", d)
             shutil.rmtree(d, ignore_errors=True)
 
+    def _resolve_release_dir(self, version: str) -> Path:
+        """Validates SemVer and ensures the release path strictly stays inside releases_dir."""
+        clean = str(version or "").strip()
+        if not SEMVER_RE.match(clean):
+            raise ValueError(f"Phiên bản OTA không hợp lệ: {clean!r}")
+        releases_root = self.releases_dir.resolve()
+        candidate = (releases_root / clean).resolve()
+        if not candidate.is_relative_to(releases_root) or candidate == releases_root:
+            raise ValueError(f"Đường dẫn release không an toàn: {clean!r}")
+        return candidate
+
     def _download_zip(self, download_path: str, version: str) -> Path:
+        if not SEMVER_RE.match(str(version or "").strip()):
+            raise ValueError(f"Phiên bản tải xuống không hợp lệ: {version!r}")
         url = f"{self.server_url}{download_path}" if download_path.startswith("/") else download_path
         dest = self.downloads_dir / f"release-v{version}.zip"
         with requests.get(url, headers=self._headers, stream=True, timeout=60.0) as resp:
@@ -261,16 +297,22 @@ class OTAAgent:
         """Executes a single UPDATE or ROLLBACK job end-to-end with automatic rollback."""
         job_id = int(job["job_id"])
         action = str(job.get("action", "UPDATE")).upper()
-        target_version = str(job["target_version"]).strip()
+        target_version = str(job.get("target_version", "")).strip()
         prev_release_dir = self.get_current_release_path()
 
         logger.info("=== Processing OTA Job #%d: %s -> v%s ===", job_id, action, target_version)
+
+        try:
+            new_release_dir = self._resolve_release_dir(target_version)
+        except ValueError as exc:
+            logger.error("Rejected unsafe OTA target_version for job #%d: %s", job_id, exc)
+            self.report_status(job_id, "FAILED", 100, str(exc))
+            return "FAILED"
 
         if action == "ROLLBACK":
             return self._handle_rollback_job(job_id, target_version, prev_release_dir)
 
         zip_path: Optional[Path] = None
-        new_release_dir = self.releases_dir / target_version
 
         if prev_release_dir and new_release_dir.resolve() == prev_release_dir.resolve():
             # Re-installing over the live release would rmtree the running code (and any real
@@ -358,7 +400,11 @@ class OTAAgent:
                 logger.warning("Initiating automatic rollback to %s...", prev_release_dir)
                 try:
                     self.switch_current_symlink(prev_release_dir)
-                    self._restart_services()
+                    restarted = self._restart_services()
+                    if not restarted:
+                        raise RuntimeError("Khởi động lại dịch vụ thất bại khi auto-rollback.")
+                    if new_release_dir.exists() and new_release_dir.resolve() != prev_release_dir.resolve():
+                        shutil.rmtree(new_release_dir, ignore_errors=True)
                     self._clear_state()
                     self.report_status(
                         job_id,
@@ -386,7 +432,11 @@ class OTAAgent:
         target_version: str,
         prev_release_dir: Optional[Path],
     ) -> str:
-        target_dir = self.releases_dir / target_version
+        try:
+            target_dir = self._resolve_release_dir(target_version)
+        except ValueError as exc:
+            self.report_status(job_id, "FAILED", 100, str(exc))
+            return "FAILED"
         if not target_dir.is_dir():
             msg = f"Không tìm thấy thư mục release cũ v{target_version} trên Pi để rollback."
             self.report_status(job_id, "FAILED", 100, msg)
@@ -430,8 +480,71 @@ class OTAAgent:
             logger.debug("OTA poll failed (server offline?): %s", exc)
         return None
 
+    def recover_interrupted_job(self) -> Optional[str]:
+        """Recovers an interrupted OTA job from state.json after a power loss or crash."""
+        if not self.state_file.is_file():
+            return None
+        try:
+            state = json.loads(self.state_file.read_text(encoding="utf-8"))
+        except Exception as exc:
+            logger.warning("Corrupt state.json ignored (%s)", exc)
+            self._clear_state()
+            return None
+
+        job_id = state.get("job_id")
+        step = state.get("step")
+        target_version = str(state.get("target_version") or "").strip()
+        prev_raw = state.get("previous_dir")
+        prev_dir = Path(prev_raw) if prev_raw else None
+
+        if not job_id or not target_version:
+            self._clear_state()
+            return None
+
+        logger.warning("Recovering interrupted OTA job #%s (step=%s, target=v%s)...", job_id, step, target_version)
+
+        if step in ("RESTARTING", "HEALTH_CHECK"):
+            if self._verify_health(target_version):
+                self._clear_state()
+                self.report_status(int(job_id), "SUCCESS", 100, f"Khôi phục sau gián đoạn: v{target_version} đang chạy ổn định.")
+                return "SUCCESS"
+
+            if prev_dir and prev_dir.is_dir():
+                try:
+                    self.switch_current_symlink(prev_dir)
+                    self._restart_services()
+                    try:
+                        broken_dir = self._resolve_release_dir(target_version)
+                        if broken_dir.exists() and broken_dir.resolve() != prev_dir.resolve():
+                            shutil.rmtree(broken_dir, ignore_errors=True)
+                    except ValueError:
+                        pass
+                    self._clear_state()
+                    self.report_status(
+                        int(job_id),
+                        "ROLLED_BACK",
+                        100,
+                        f"Khôi phục sau gián đoạn: v{target_version} lỗi health check, đã rollback về {prev_dir.name}.",
+                    )
+                    return "ROLLED_BACK"
+                except Exception as exc:
+                    logger.critical("Recovery rollback failed for job #%s: %s", job_id, exc)
+
+        # Interrupted before switching symlink (or rollback unavailable): clean partial release and mark FAILED
+        try:
+            partial_dir = self._resolve_release_dir(target_version)
+            cur = self.get_current_release_path()
+            if partial_dir.exists() and (not cur or partial_dir.resolve() != cur.resolve()):
+                shutil.rmtree(partial_dir, ignore_errors=True)
+        except ValueError:
+            pass
+        self._clear_state()
+        self.report_status(int(job_id), "FAILED", 100, f"Tiến trình OTA v{target_version} bị gián đoạn ở bước {step}.")
+        return "FAILED"
+
     def run_forever(self) -> None:
         logger.info("🚀 Smart Parcel Locker OTA Agent started (polling %s every %.1fs)", self.server_url, self.poll_interval_sec)
+        self.recover_interrupted_job()
         while True:
             self.poll_once()
             time.sleep(self.poll_interval_sec)

@@ -147,6 +147,183 @@ def test_agent_update_and_auto_rollback():
         )
         assert res_rb == "ROLLED_BACK"
         assert (agent.current_link / "VERSION").read_text(encoding="utf-8").strip() == "1.1.0"
+        # Broken release directory should be cleaned up after rollback
+        assert not (base / "releases" / "1.2.0").exists()
+
+
+def test_rollback_and_agent_reject_path_traversal_version():
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp) / "ota_base"
+        rel_100 = base / "releases" / "1.0.0"
+        rel_100.mkdir(parents=True)
+        (rel_100 / "VERSION").write_text("1.0.0\n", encoding="utf-8")
+
+        shared_marker = base / "shared" / "keep.txt"
+        shared_marker.parent.mkdir(parents=True, exist_ok=True)
+        shared_marker.write_text("do-not-delete", encoding="utf-8")
+
+        statuses = []
+        agent = OTAAgent(
+            server_url="http://127.0.0.1:8000",
+            agent_key="k",
+            signing_key="test-secret",
+            base_dir=base,
+            restart_fn=lambda: True,
+            health_check_fn=lambda ver, timeout: True,
+        )
+        agent.switch_current_symlink(rel_100)
+        agent.report_status = lambda jid, st, prog, msg: statuses.append((jid, st, prog, msg))
+
+        # Path traversal in ROLLBACK target_version must be rejected
+        res_rb = agent.process_job({"job_id": 10, "action": "ROLLBACK", "target_version": "../shared"})
+        assert res_rb == "FAILED"
+        assert shared_marker.is_file()
+        assert (agent.current_link / "VERSION").read_text(encoding="utf-8").strip() == "1.0.0"
+
+        # Path traversal in UPDATE target_version must be rejected without touching ../shared
+        res_up = agent.process_job(
+            {
+                "job_id": 11,
+                "action": "UPDATE",
+                "target_version": "../shared",
+                "download_path": "/mock/evil",
+                "sha256": "0" * 64,
+                "signature": "0" * 64,
+            }
+        )
+        assert res_up == "FAILED"
+        assert shared_marker.is_file()
+
+    # Router trigger_rollback must reject non-SemVer / traversal target_version with 400
+    import pytest
+    from fastapi import HTTPException
+    from unittest.mock import MagicMock
+    from server.routers.ota import TriggerRollbackRequest, trigger_rollback
+
+    mock_db = MagicMock()
+    mock_db.query.return_value.filter.return_value.order_by.return_value.first.return_value = None
+    mock_admin = MagicMock(full_name="Admin")
+
+    with pytest.raises(HTTPException) as exc_info:
+        trigger_rollback(TriggerRollbackRequest(target_version="../../shared"), db=mock_db, admin=mock_admin)
+    assert exc_info.value.status_code == 400
+
+
+def test_ota_keys_loaded_from_settings_dotenv(monkeypatch):
+    from server.core.config import Settings
+    import server.services.ota_service as ota_service
+
+    monkeypatch.delenv("OTA_SIGNING_KEY", raising=False)
+    monkeypatch.delenv("OTA_AGENT_KEY", raising=False)
+
+    with tempfile.TemporaryDirectory() as tmp:
+        env_file = Path(tmp) / ".env"
+        env_file.write_text(
+            "OTA_SIGNING_KEY=dotenv-signing-secret-123\n"
+            "OTA_AGENT_KEY=dotenv-agent-secret-456\n",
+            encoding="utf-8",
+        )
+        loaded = Settings(_env_file=str(env_file))
+        assert loaded.OTA_SIGNING_KEY == "dotenv-signing-secret-123"
+        assert loaded.OTA_AGENT_KEY == "dotenv-agent-secret-456"
+
+        import server.core.config as cfg_mod
+        monkeypatch.setattr(cfg_mod, "settings", loaded)
+        assert ota_service.get_ota_signing_key() == "dotenv-signing-secret-123"
+        assert ota_service.get_ota_agent_key() == "dotenv-agent-secret-456"
+
+
+def test_safe_extract_zip_enforces_actual_uncompressed_byte_limit(monkeypatch):
+    import pytest
+    import server.services.ota_service as ota_service
+
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp_dir = Path(tmp)
+        z = tmp_dir / "payload.zip"
+        _make_release_zip(z, "1.1.0", extra_files={"big.txt": "A" * 4096})
+        dest = tmp_dir / "out"
+
+        # Simulate forged ZIP header passing validate_zip_archive, while actual extracted bytes exceed cap
+        monkeypatch.setattr(ota_service, "validate_zip_archive", lambda path, expected_version=None: (True, "OK", {}))
+        monkeypatch.setattr(ota_service, "MAX_UNZIPPED_BYTES", 512)
+
+        with pytest.raises(ValueError, match="giới hạn|limit|zip bomb"):
+            ota_service.safe_extract_zip(z, dest)
+
+
+def test_agent_recovers_interrupted_job_from_state_json():
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp) / "ota_base"
+        rel_110 = base / "releases" / "1.1.0"
+        rel_120 = base / "releases" / "1.2.0"
+        rel_110.mkdir(parents=True)
+        rel_120.mkdir(parents=True)
+        (rel_110 / "VERSION").write_text("1.1.0\n", encoding="utf-8")
+        (rel_120 / "VERSION").write_text("BROKEN\n", encoding="utf-8")
+
+        statuses = []
+        agent = OTAAgent(
+            server_url="http://127.0.0.1:8000",
+            agent_key="k",
+            signing_key="test-secret",
+            base_dir=base,
+            restart_fn=lambda: True,
+            health_check_fn=lambda ver, timeout: ver == "1.1.0",
+        )
+        agent.switch_current_symlink(rel_120)
+        agent.report_status = lambda jid, st, prog, msg: statuses.append((jid, st, prog, msg))
+
+        # Simulate power loss right after switching symlink to broken 1.2.0
+        agent._save_state(
+            {
+                "job_id": 9,
+                "step": "HEALTH_CHECK",
+                "target_version": "1.2.0",
+                "previous_dir": str(rel_110),
+            }
+        )
+
+        recovered = agent.recover_interrupted_job()
+        assert recovered == "ROLLED_BACK"
+        assert (agent.current_link / "VERSION").read_text(encoding="utf-8").strip() == "1.1.0"
+        assert not agent.state_file.exists()
+        assert not rel_120.exists()
+        assert any(jid == 9 and st == "ROLLED_BACK" for jid, st, _, _ in statuses)
+
+
+def test_agent_status_endpoint_rejects_invalid_and_terminal_updates():
+    import pytest
+    from fastapi import HTTPException
+    from pydantic import ValidationError
+    from unittest.mock import MagicMock
+    from server.db.models import UpdateJob
+    from server.routers.ota import AgentJobStatusUpdate, agent_report_job_status
+
+    # 1. Unknown status rejected by schema
+    with pytest.raises(ValidationError):
+        AgentJobStatusUpdate(status="HACKED_STATUS", progress=50, message="bad")
+
+    # 2. Mutating an already-terminal job rejected with 409
+    terminal_job = UpdateJob(
+        id=5,
+        action="UPDATE",
+        target_version="1.1.0",
+        previous_version="1.0.0",
+        status="SUCCESS",
+        progress=100,
+        message="Done",
+        logs_json="[]",
+    )
+    mock_db = MagicMock()
+    mock_db.get.return_value = terminal_job
+
+    with pytest.raises(HTTPException) as exc_info:
+        agent_report_job_status(
+            job_id=5,
+            payload=AgentJobStatusUpdate(status="DOWNLOADING", progress=10, message="overwrite"),
+            db=mock_db,
+        )
+    assert exc_info.value.status_code == 409
 
 
 if __name__ == "__main__":

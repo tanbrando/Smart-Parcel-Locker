@@ -25,6 +25,9 @@ class Settings(BaseSettings):
     FACE_YUNET: str = str(FACE_MODELS_DIR / "face_detection_yunet_2023mar.onnx")
     FACE_SFACE: str = str(FACE_MODELS_DIR / "face_recognition_sface_2021dec.onnx")
 
+    OTA_SIGNING_KEY: Optional[str] = None
+    OTA_AGENT_KEY: Optional[str] = None
+
     OTP_VALID_HOURS: int = 72
     OTP_LENGTH: int = 6
     MAX_OTP_ATTEMPTS: int = 3
@@ -37,7 +40,14 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
-    @field_validator("TELEGRAM_BOT_TOKEN", "TELEGRAM_DEFAULT_CHAT_ID", "FACE_DEVICE_KEY", mode="before")
+    @field_validator(
+        "TELEGRAM_BOT_TOKEN",
+        "TELEGRAM_DEFAULT_CHAT_ID",
+        "FACE_DEVICE_KEY",
+        "OTA_SIGNING_KEY",
+        "OTA_AGENT_KEY",
+        mode="before",
+    )
     @classmethod
     def _blank_to_none(cls, value):
         return None if isinstance(value, str) and not value.strip() else value
