@@ -207,3 +207,84 @@ def test_partial_hardware_mode_ultrasonic_disabled_and_active_lockers():
     assert lock.active_lockers == [3, 4]
     assert lock.unlock_door(3) is True
     assert lock.lock_door(4) is True
+
+
+def test_sync_baselines_from_server_and_fallback():
+    """Startup sync loads per-locker empty_distance_cm from server and keeps fallback on failure."""
+    from datetime import datetime, timezone
+    from unittest.mock import MagicMock
+    from contracts.schemas import LockerInfo, LockerStatus
+    from edge.core.api_client import EdgeApiClient
+    from edge.core.fsm import LockerStateMachine
+
+    sensor = UltrasonicSensor(mock_mode=True, baseline_empty_cm=35.0)
+    mock_api = MagicMock(spec=EdgeApiClient)
+    now = datetime.now(timezone.utc)
+    mock_api.fetch_lockers.return_value = [
+        LockerInfo(id=1, locker_number=1, empty_distance_cm=28.5, status=LockerStatus.EMPTY, updated_at=now),
+        LockerInfo(id=2, locker_number=2, empty_distance_cm=42.0, status=LockerStatus.OCCUPIED, updated_at=now),
+    ]
+
+    fsm = LockerStateMachine(ultrasonic=sensor, lock=ServoLockController(mock_mode=True), api_client=mock_api)
+    synced = fsm.sync_baselines_from_server()
+    assert synced == {1: 28.5, 2: 42.0}
+    assert sensor.baselines_cm[1] == 28.5
+    assert sensor.baselines_cm[2] == 42.0
+    assert sensor.baselines_cm[3] == 35.0  # Unchanged fallback
+
+    # Out-of-range and non-finite baselines are rejected safely; boundaries (2.0, 400.0) are accepted
+    for bad in (0.0, 1.9, 400.1, float("nan"), float("inf")):
+        assert sensor.set_baseline(1, bad) is False
+    assert sensor.baselines_cm[1] == 28.5
+    assert sensor.set_baseline(1, 2.0) is True
+    assert sensor.set_baseline(1, 400.0) is True
+
+    # Server unreachable / None keeps existing baselines untouched
+    mock_api.fetch_lockers.return_value = None
+    assert fsm.sync_baselines_from_server() == {}
+    assert sensor.baselines_cm[1] == 400.0
+
+
+def test_edge_api_client_fetch_lockers():
+    """EdgeApiClient.fetch_lockers parses valid LockerInfo lists and handles HTTP/JSON/item errors."""
+    from unittest.mock import MagicMock, patch
+    import requests
+    from edge.core.api_client import EdgeApiClient
+
+    client = EdgeApiClient(base_url="http://localhost:8000")
+    ok_resp = MagicMock()
+    ok_resp.json.return_value = [
+        {
+            "id": 1,
+            "locker_number": 1,
+            "current_distance_cm": 35.0,
+            "empty_distance_cm": 31.4,
+            "fill_percent": 0,
+            "status": "EMPTY",
+            "updated_at": "2026-12-05T10:00:00Z",
+        },
+        {"invalid": "item"},
+    ]
+    with patch("edge.core.api_client.requests.get", return_value=ok_resp):
+        lockers = client.fetch_lockers()
+    assert lockers is not None and len(lockers) == 1
+    assert lockers[0].locker_number == 1
+    assert lockers[0].empty_distance_cm == 31.4
+
+    with patch("edge.core.api_client.requests.get", side_effect=requests.RequestException("down")):
+        assert client.fetch_lockers() is None
+
+    http_err_resp = MagicMock()
+    http_err_resp.raise_for_status.side_effect = requests.HTTPError("500")
+    with patch("edge.core.api_client.requests.get", return_value=http_err_resp):
+        assert client.fetch_lockers() is None
+
+    bad_json_resp = MagicMock()
+    bad_json_resp.json.side_effect = ValueError("invalid json")
+    with patch("edge.core.api_client.requests.get", return_value=bad_json_resp):
+        assert client.fetch_lockers() is None
+
+    bad_resp = MagicMock()
+    bad_resp.json.return_value = {"unexpected": "dict"}
+    with patch("edge.core.api_client.requests.get", return_value=bad_resp):
+        assert client.fetch_lockers() is None

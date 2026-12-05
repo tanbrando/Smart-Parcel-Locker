@@ -98,8 +98,10 @@ def main() -> None:
     logger.info("Smart Parcel Locker edge | mode=%s | server=%s", "MOCK" if MOCK_HARDWARE else "PI", SERVER_API_URL)
     fsm = LockerStateMachine()
     install_signal_handlers(fsm)
-    if not fsm.api_client.check_health():
-        logger.warning("Server unreachable at %s; requests will fail until it is up.", SERVER_API_URL)
+    if fsm.api_client.check_health():
+        fsm.sync_baselines_from_server()
+    else:
+        logger.warning("Server unreachable at %s; using fallback BASELINE_EMPTY_CM.", SERVER_API_URL)
     fsm.reset_to_idle()
     (run_mock_menu if MOCK_HARDWARE else run_keypad_loop)(fsm)
 

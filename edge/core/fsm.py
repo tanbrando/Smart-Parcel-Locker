@@ -1,7 +1,7 @@
 """Locker state machine: orchestrates scanner, sensors, servo locks, keypad and server API."""
 import logging
 import time
-from typing import Callable, Optional
+from typing import Callable, Dict, Optional
 
 from contracts.schemas import OtpVerificationResponse, SystemState
 from edge.core.api_client import EdgeApiClient
@@ -35,12 +35,30 @@ class LockerStateMachine:
         self.indicators = indicators or IndicatorController()
         self.keypad = keypad or KeypadReader()
         self.api_client = api_client or EdgeApiClient()
+        self._baselines_synced = False
 
     # ------------------------------------------------------------ helpers
 
     def transition_to(self, new_state: SystemState) -> None:
         logger.info("FSM %s -> %s", self.state.value, new_state.value)
         self.state = new_state
+
+    def sync_baselines_from_server(self) -> Dict[int, float]:
+        """Load per-locker empty_distance_cm from the server DB into the ultrasonic sensor."""
+        lockers = self.api_client.fetch_lockers()
+        if not lockers:
+            logger.warning("Could not sync locker baselines from server; using configured fallback.")
+            return {}
+        synced: Dict[int, float] = {}
+        for locker in lockers:
+            if locker.empty_distance_cm is not None and self.ultrasonic.set_baseline(
+                locker.locker_number, locker.empty_distance_cm
+            ):
+                synced[locker.locker_number] = self.ultrasonic.baselines_cm[locker.locker_number]
+        if synced:
+            self._baselines_synced = True
+            logger.info("Synced empty baselines from server DB: %s", synced)
+        return synced
 
     def reset_to_idle(self) -> None:
         self.transition_to(SystemState.IDLE)
@@ -98,6 +116,8 @@ class LockerStateMachine:
         if not auth.is_allowed:
             return self._fail("Rejected", auth.reason or "Not authorized", delay=2.5)
         locker = auth.locker_number
+        if not self._baselines_synced:
+            self.sync_baselines_from_server()
 
         reference_cm = self.ultrasonic.capture_reference_baseline(locker)
         self.transition_to(SystemState.UNLOCKED_DEPOSIT)
