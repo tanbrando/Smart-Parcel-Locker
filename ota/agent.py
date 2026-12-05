@@ -77,6 +77,7 @@ class OTAAgent:
         poll_interval_sec: float = 5.0,
         restart_fn: Optional[Callable[[], bool]] = None,
         health_check_fn: Optional[Callable[[str, int], bool]] = None,
+        pip_install_fn: Optional[Callable[[Path], bool]] = None,
     ):
         self.server_url = (server_url or os.getenv("OTA_SERVER_URL", "http://127.0.0.1:8000")).rstrip("/")
         self.agent_key = agent_key or get_ota_agent_key()
@@ -104,6 +105,7 @@ class OTAAgent:
         self.poll_interval_sec = poll_interval_sec
         self._restart_fn = restart_fn
         self._health_check_fn = health_check_fn
+        self._pip_install_fn = pip_install_fn
 
         self.releases_dir.mkdir(parents=True, exist_ok=True)
         self.downloads_dir.mkdir(parents=True, exist_ok=True)
@@ -211,6 +213,38 @@ class OTAAgent:
                     shutil.copy2(src, dst)
             else:
                 os.symlink(src, dst)
+
+    def _install_requirements_file(self, req_path: Path) -> bool:
+        if self._pip_install_fn is not None:
+            return bool(self._pip_install_fn(req_path))
+        cmd = [sys.executable, "-m", "pip", "install", "-r", str(req_path)]
+        logger.info("Installing updated dependencies from %s...", req_path)
+        try:
+            res = subprocess.run(cmd, shell=False, capture_output=True, text=True, timeout=300)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            logger.error("pip install timed out/failed for %s: %s", req_path, exc)
+            return False
+        if res.returncode != 0:
+            logger.error("pip install failed for %s: %s", req_path, res.stderr.strip()[-400:])
+            return False
+        return True
+
+    @staticmethod
+    def _normalized_text_bytes(path: Path) -> bytes:
+        return path.read_bytes().replace(b"\r\n", b"\n").strip()
+
+    def _sync_requirements(self, new_release_dir: Path, prev_release_dir: Optional[Path]) -> None:
+        """Runs pip install only when server/edge requirements.txt content changed (CRLF-safe)."""
+        for rel in ("server/requirements.txt", "edge/requirements.txt"):
+            new_req = new_release_dir / rel
+            if not new_req.is_file():
+                continue
+            prev_req = (prev_release_dir / rel) if prev_release_dir else None
+            if prev_req and prev_req.is_file() and self._normalized_text_bytes(new_req) == self._normalized_text_bytes(prev_req):
+                logger.info("Skipping pip install for %s (unchanged).", rel)
+                continue
+            if not self._install_requirements_file(new_req):
+                raise RuntimeError(f"Cài đặt thư viện từ {rel} thất bại.")
 
     def _restart_services(self) -> bool:
         if self._restart_fn is not None:
@@ -351,6 +385,7 @@ class OTAAgent:
             if not version_file.is_file():
                 version_file.write_text(f"{target_version}\n", encoding="utf-8")
             self._link_shared_persistent_files(new_release_dir)
+            self._sync_requirements(new_release_dir, prev_release_dir)
 
             # 4. RESTARTING (Atomic Symlink Switch)
             self._save_state(

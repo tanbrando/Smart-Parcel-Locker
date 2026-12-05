@@ -326,6 +326,101 @@ def test_agent_status_endpoint_rejects_invalid_and_terminal_updates():
     assert exc_info.value.status_code == 409
 
 
+def test_agent_installs_requirements_only_when_changed():
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp) / "ota_base"
+        zips_dir = Path(tmp) / "server_zips"
+        zips_dir.mkdir(parents=True)
+
+        # Seed initial release 1.0.0 with server/requirements.txt
+        rel_100 = base / "releases" / "1.0.0"
+        (rel_100 / "server").mkdir(parents=True)
+        (rel_100 / "VERSION").write_text("1.0.0\n", encoding="utf-8")
+        (rel_100 / "server" / "requirements.txt").write_text("fastapi==0.115.0\n", encoding="utf-8")
+
+        pip_calls = []
+        pip_succeed = {"ok": True}
+
+        def fake_pip_install(req_path: Path) -> bool:
+            pip_calls.append(req_path.read_text(encoding="utf-8").strip())
+            return pip_succeed["ok"]
+
+        agent = OTAAgent(
+            server_url="http://127.0.0.1:8000",
+            agent_key="k",
+            signing_key="test-secret",
+            base_dir=base,
+            restart_fn=lambda: True,
+            health_check_fn=lambda ver, timeout: True,
+            pip_install_fn=fake_pip_install,
+        )
+        agent.switch_current_symlink(rel_100)
+        agent.report_status = lambda jid, st, prog, msg: None
+        agent._download_zip = lambda path, ver: zips_dir / f"release-v{ver}.zip"
+
+        # 1. Same requirements.txt -> pip install MUST be skipped
+        zip_110 = zips_dir / "release-v1.1.0.zip"
+        _make_release_zip(zip_110, "1.1.0", extra_files={"server/requirements.txt": "fastapi==0.115.0\n"})
+        sha_110 = compute_file_sha256(zip_110)
+        res1 = agent.process_job(
+            {
+                "job_id": 20,
+                "action": "UPDATE",
+                "target_version": "1.1.0",
+                "download_path": "/mock/1.1.0",
+                "sha256": sha_110,
+                "signature": sign_release_hash(sha_110, "1.1.0", secret="test-secret"),
+            }
+        )
+        assert res1 == "SUCCESS"
+        assert pip_calls == []
+
+        # 2. Changed requirements.txt -> pip install MUST run
+        zip_120 = zips_dir / "release-v1.2.0.zip"
+        _make_release_zip(
+            zip_120,
+            "1.2.0",
+            extra_files={"server/requirements.txt": "fastapi==0.115.0\nhttpx==0.27.0\n"},
+        )
+        sha_120 = compute_file_sha256(zip_120)
+        res2 = agent.process_job(
+            {
+                "job_id": 21,
+                "action": "UPDATE",
+                "target_version": "1.2.0",
+                "download_path": "/mock/1.2.0",
+                "sha256": sha_120,
+                "signature": sign_release_hash(sha_120, "1.2.0", secret="test-secret"),
+            }
+        )
+        assert res2 == "SUCCESS"
+        assert len(pip_calls) == 1
+        assert "httpx==0.27.0" in pip_calls[0]
+
+        # 3. Failed pip install -> abort before switching symlink, keep 1.2.0 intact
+        pip_succeed["ok"] = False
+        zip_130 = zips_dir / "release-v1.3.0.zip"
+        _make_release_zip(
+            zip_130,
+            "1.3.0",
+            extra_files={"server/requirements.txt": "fastapi==0.115.0\nnonexistent-pkg==9.9.9\n"},
+        )
+        sha_130 = compute_file_sha256(zip_130)
+        res3 = agent.process_job(
+            {
+                "job_id": 22,
+                "action": "UPDATE",
+                "target_version": "1.3.0",
+                "download_path": "/mock/1.3.0",
+                "sha256": sha_130,
+                "signature": sign_release_hash(sha_130, "1.3.0", secret="test-secret"),
+            }
+        )
+        assert res3 == "FAILED"
+        assert (agent.current_link / "VERSION").read_text(encoding="utf-8").strip() == "1.2.0"
+        assert not (base / "releases" / "1.3.0").exists()
+
+
 if __name__ == "__main__":
     tests = [
         test_zip_validation_and_zip_slip_rejection,
