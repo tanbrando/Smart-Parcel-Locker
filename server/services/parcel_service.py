@@ -316,14 +316,25 @@ def verify_face(db: Session, model_id: str, probes: List, user_id: Optional[int]
         query = query.filter(User.id == user_id)
 
     scored: List[Tuple[float, User]] = []
+    best_score = -1.0
+    best_user_id: Optional[int] = None
     for user in query.all():
         try:
             score = score_against_enrolled(json.loads(user.face_data_json or "{}"), model_id, probes)
         except (TypeError, ValueError):
             continue
+        if score > best_score:
+            best_score = score
+            best_user_id = user.id
         if score >= FACE_MATCH_THRESHOLD:
             scored.append((score, user))
     if not scored:
+        logger.info(
+            "Face ID no match (best_score=%.3f, user=#%s, threshold=%.2f)",
+            best_score,
+            best_user_id,
+            FACE_MATCH_THRESHOLD,
+        )
         return OtpVerificationResponse(message="Không nhận diện được khuôn mặt phù hợp.")
 
     scored.sort(key=lambda item: item[0], reverse=True)
