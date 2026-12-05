@@ -1,5 +1,6 @@
 """HC-SR04 occupancy sensor: median-filtered distance, per-locker baseline, debounced decision."""
 import logging
+import math
 import statistics
 import time
 from typing import Dict, List, Optional
@@ -111,6 +112,15 @@ class UltrasonicSensor:
             logger.warning("No valid ultrasonic readings for locker %d", locker_id)
             return None
         return round(statistics.median(readings), 2)
+
+    def set_baseline(self, locker_id: int, baseline_cm: float) -> bool:
+        """Update the empty reference distance (cm) for a locker if within valid sensor range."""
+        low, high = VALID_RANGE_CM
+        if not math.isfinite(baseline_cm) or not (low <= baseline_cm <= high):
+            logger.warning("Ignoring out-of-range baseline %r cm for locker %d", baseline_cm, locker_id)
+            return False
+        self.baselines_cm[locker_id] = round(float(baseline_cm), 2)
+        return True
 
     def calibrate_empty_baseline(self, locker_id: int = 1, samples: int = 20) -> float:
         distance = self.measure_distance_cm(locker_id, samples=samples, sample_delay_sec=0.03)

@@ -1,6 +1,6 @@
 """HTTP client for the server's /api/v1/pi endpoints."""
 import logging
-from typing import Callable, Optional, Type, TypeVar
+from typing import Callable, List, Optional, Type, TypeVar
 
 import requests
 from pydantic import BaseModel
@@ -9,6 +9,7 @@ from contracts.schemas import (
     DepositConfirmationRequest,
     DepositConfirmationResponse,
     FacePickupRequest,
+    LockerInfo,
     OrderStatus,
     OtpVerificationRequest,
     OtpVerificationResponse,
@@ -65,6 +66,27 @@ class EdgeApiClient:
         except requests.RequestException as exc:
             logger.warning("Server unreachable: %s", exc)
             return False
+
+    def fetch_lockers(self) -> Optional[List[LockerInfo]]:
+        """Fetch locker states and empty_distance_cm baselines from the server."""
+        url = f"{self.base_url}/api/v1/lockers"
+        try:
+            resp = requests.get(url, timeout=self.timeout)
+            resp.raise_for_status()
+            data = resp.json()
+        except (requests.RequestException, ValueError) as exc:
+            logger.warning("GET /api/v1/lockers failed: %s", exc)
+            return None
+        if not isinstance(data, list):
+            logger.warning("GET /api/v1/lockers returned non-list payload")
+            return None
+        lockers: List[LockerInfo] = []
+        for item in data:
+            try:
+                lockers.append(LockerInfo.model_validate(item))
+            except ValueError as exc:
+                logger.warning("Skipping invalid locker payload %r: %s", item, exc)
+        return lockers
 
     def request_door_unlock(self, scan: ScanResult) -> PackageVerificationResponse:
         """Ask the server which locker to open for a scanned waybill."""
