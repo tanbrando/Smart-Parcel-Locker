@@ -6,7 +6,7 @@ from typing import Optional
 
 from server.core.config import settings
 
-FACE_MATCH_THRESHOLD = 0.45  # cosine similarity for pickup and same-person enrollment checks
+FACE_MATCH_THRESHOLD = 0.39  # cosine similarity for pickup and same-person enrollment checks (SFace default: 0.363)
 
 POSE_LABELS_VI = {
     "front": "Nhìn thẳng",
@@ -66,8 +66,12 @@ def _translate_reason_vi(reason: str, required_pose: str) -> str:
     """Translates FaceCamera._inspect English messages into actionable Vietnamese guidance."""
     if not reason:
         return f"Đã khớp góc {POSE_LABELS_VI.get(required_pose, required_pose)}!"
+    if "No face detected" in reason:
+        return "Không tìm thấy khuôn mặt trong khung hình"
     if "exactly one face" in reason:
         return "Đưa đúng 1 khuôn mặt vào giữa khung"
+    if "more directly" in reason:
+        return "Hãy nhìn thẳng về phía camera hơn một chút"
     if "Move a little closer" in reason:
         return "Đưa mặt lại gần camera hơn một chút"
     if "whole face in the frame" in reason:
@@ -159,7 +163,7 @@ def extract_probe_vector(image: str):
     frame = _decode_jpeg_data_url(image, "front")
     camera = _get_face_camera()
     with _camera_lock:
-        sample, reason = camera._inspect(frame, required_pose=None, neutral_pitch=None)
+        sample, reason = camera._inspect(frame, required_pose=None, neutral_pitch=None, relaxed=True)
     if sample is None:
         raise ValueError(_translate_reason_vi(reason, "front"))
     _, vector, _ = sample
