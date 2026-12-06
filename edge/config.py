@@ -75,8 +75,8 @@ LOCKER_SERVO_PINS: Dict[int, int] = {1: 17, 2: 27, 3: 22, 4: 4}
 SERVO_PWM_FREQUENCY: int = 50
 SERVO_LOCKED_ANGLE: float = 0.0
 SERVO_UNLOCKED_ANGLE: float = 90.0
-SERVO_STEP_DEG: float = _env_float("SERVO_STEP_DEG", 2.0)
-SERVO_STEP_DELAY_SEC: float = _env_float("SERVO_STEP_DELAY_SEC", 0.025)
+SERVO_STEP_DEG: float = _env_float("SERVO_STEP_DEG", 4.0)
+SERVO_STEP_DELAY_SEC: float = _env_float("SERVO_STEP_DELAY_SEC", 0.015)
 
 # --- HC-SR04 ultrasonic: VCC=3.3V (ECHO 3.3V direct to GPIO), shared TRIG, one ECHO per locker
 ENABLE_ULTRASONIC: bool = _env_bool("ENABLE_ULTRASONIC", True)

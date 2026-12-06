@@ -17,7 +17,7 @@ from contracts.schemas import (
 from server.core.deps import require_face_device
 from server.db.session import get_db
 from server.services import parcel_service
-from server.services.face import extract_probe_vector, extract_templates
+from server.services.face import extract_probe_vector, extract_templates, validate_probe_embedding
 
 logger = logging.getLogger("server.routers.edge")
 router = APIRouter(prefix="/pi", tags=["Edge - Raspberry Pi"])
@@ -51,7 +51,10 @@ def verify_otp(req: OtpVerificationRequest, db: Session = Depends(get_db)):
 @router.post("/verify-face", response_model=OtpVerificationResponse, dependencies=[Depends(require_face_device)])
 def verify_face(payload: FacePickupRequest, db: Session = Depends(get_db)):
     try:
-        if payload.image:
+        if payload.embedding is not None:
+            model_id, vector = validate_probe_embedding(payload.embedding, payload.model_id)
+            probes = [vector]
+        elif payload.image:
             model_id, vector = extract_probe_vector(payload.image)
             probes = [vector]
         elif payload.angles:

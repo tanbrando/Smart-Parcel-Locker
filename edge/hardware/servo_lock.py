@@ -76,7 +76,7 @@ class ServoLockController:
 
     # ------------------------------------------------------------ servo
 
-    def _rotate_servo(self, locker_id: int, angle: float, settle_time: float = 0.25) -> None:
+    def _rotate_servo(self, locker_id: int, angle: float, settle_time: float = 0.15) -> None:
         start = self.current_angles.get(locker_id, angle)
         target = max(0.0, min(180.0, float(angle)))
         self.current_angles[locker_id] = target

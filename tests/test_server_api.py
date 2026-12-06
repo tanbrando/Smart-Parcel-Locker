@@ -639,3 +639,67 @@ def test_face_check_angle_endpoint(monkeypatch):
     assert res.neutral_pitch == 0.42
     assert res.nose_x == 198.5
     assert "Nhìn thẳng" in res.message
+
+
+def test_verify_face_accepts_preextracted_embedding(db_session, monkeypatch):
+    """Edge sends 128-D SFace embedding directly so Server skips YuNet/SFace re-inference."""
+    import numpy as np
+    from contracts.schemas import FacePickupRequest
+    from server.services import face as face_service
+
+    vec = np.eye(128, dtype=np.float32)[3]
+    user = User(
+        full_name="Fast Face User",
+        phone="0911999888",
+        phone_last4="9888",
+        password_hash="hash",
+        face_registered=1,
+        face_auth_enabled=1,
+        face_data_json='{"front": {"model_id": "model-sha", "embedding": ' + str(vec.tolist()) + '}}',
+    )
+    db_session.add(user)
+    db_session.commit()
+    db_session.refresh(user)
+    db_session.add(Order(user_id=user.id, locker_id=1, tracking_number="FAST-FACE-01", status=OrderStatus.STORED))
+    db_session.commit()
+
+    monkeypatch.setattr(face_service, "get_expected_model_id", lambda: "model-sha")
+    monkeypatch.setattr(
+        edge,
+        "extract_probe_vector",
+        lambda *a, **k: (_ for _ in ()).throw(AssertionError("Should not re-run image inference")),
+    )
+
+    res = edge.verify_face(
+        FacePickupRequest(embedding=vec.tolist(), model_id="model-sha"),
+        db=db_session,
+    )
+    assert res.valid is True
+    assert res.locker_number == 1
+    assert "Fast Face User" in res.message
+
+
+def test_verify_face_rejects_mismatched_model_id_or_bad_vector(db_session, monkeypatch):
+    import numpy as np
+    from contracts.schemas import FacePickupRequest
+    from server.services import face as face_service
+
+    monkeypatch.setattr(face_service, "get_expected_model_id", lambda: "model-sha")
+
+    bad_model = edge.verify_face(
+        FacePickupRequest(embedding=np.eye(128, dtype=np.float32)[0].tolist(), model_id="wrong-sha"),
+        db=db_session,
+    )
+    assert bad_model.valid is False
+
+    bad_len = edge.verify_face(
+        FacePickupRequest(embedding=[0.1, 0.2, 0.3], model_id="model-sha"),
+        db=db_session,
+    )
+    assert bad_len.valid is False
+
+    bad_nan = edge.verify_face(
+        FacePickupRequest(embedding=[float("nan")] * 128, model_id="model-sha"),
+        db=db_session,
+    )
+    assert bad_nan.valid is False

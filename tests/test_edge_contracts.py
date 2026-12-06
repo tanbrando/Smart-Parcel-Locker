@@ -200,3 +200,15 @@ def test_camera_preview_flag_and_headless_fallback():
 
     with patch.object(gui.cv2, "currentUIFramework", return_value="", create=True):
         assert gui.can_show_gui() is False
+
+
+def test_api_client_reuses_http_session_and_distinguishes_timeout():
+    import requests
+
+    client = EdgeApiClient(base_url="http://localhost:8000")
+    assert hasattr(client, "session") and isinstance(client.session, requests.Session)
+
+    with patch.object(client.session, "post", side_effect=requests.Timeout("timed out")):
+        res = client.verify_otp("123456")
+    assert res.valid is False
+    assert res.message == "SERVER_TIMEOUT"

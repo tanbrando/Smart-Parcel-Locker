@@ -1,5 +1,4 @@
-"""Capture one face image at the locker and ask the server for 1:N (or 1:1) pickup verification."""
-import base64
+"""Capture one face embedding at the locker and ask the server for 1:N (or 1:1) pickup verification."""
 from contextlib import ExitStack
 import time
 from typing import Optional
@@ -17,8 +16,7 @@ from edge.cv.face_verify import FaceCamera, PiCapture, cv2
 from edge.cv.gui import can_show_gui, preview_requested
 
 FACE_FRAME_SIZE = (640, 480)
-JPEG_QUALITY = 92
-CAMERA_WARMUP_SEC = 0.6
+CAMERA_WARMUP_SEC = 0.35
 
 _cached_model: Optional[FaceCamera] = None
 _cached_model_paths = None
@@ -81,7 +79,6 @@ def verify_pickup(api: EdgeApiClient, user_id: Optional[int] = None, indicators=
 
     model = _get_face_camera()
     preview = preview_requested() and can_show_gui()
-    frames = []
     last_hint = {"text": ""}
 
     def _on_status(status: str) -> None:
@@ -98,18 +95,13 @@ def verify_pickup(api: EdgeApiClient, user_id: Optional[int] = None, indicators=
         camera = _open_camera(stack)
         if indicators is not None:
             indicators.display_message("Face ID Pickup", "Look at camera")
-        model.capture(
+        _, vector, _ = model.capture(
             camera,
             required_pose=None,
             preview=preview,
             frame_count=1,
-            on_capture=frames.append,
             relaxed=True,
             on_status=_on_status,
         )
 
-    ok, jpeg = cv2.imencode(".jpg", frames[0], [cv2.IMWRITE_JPEG_QUALITY, JPEG_QUALITY])
-    if not ok:
-        raise ValueError("Could not encode camera image")
-    data_url = "data:image/jpeg;base64," + base64.b64encode(jpeg).decode("ascii")
-    return api.verify_face(data_url, FACE_DEVICE_KEY, user_id)
+    return api.verify_face_embedding(vector.tolist(), model.model_id, FACE_DEVICE_KEY, user_id)

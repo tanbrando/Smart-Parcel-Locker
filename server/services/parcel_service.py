@@ -297,15 +297,23 @@ def verify_otp(db: Session, otp_code: str) -> OtpVerificationResponse:
 
 
 def verify_face(db: Session, model_id: str, probes: List, user_id: Optional[int] = None) -> OtpVerificationResponse:
-    """1:N (or 1:1 when user_id is given) match against enrolled users, then open their locker."""
+    """1:N (or 1:1 when user_id is given) match against enrolled users, prioritizing users with STORED parcels."""
     query = db.query(User).filter(User.face_auth_enabled == 1, User.face_registered == 1)
     if user_id is not None:
         query = query.filter(User.id == user_id)
 
+    users = query.all()
+    stored_user_ids = {
+        uid for (uid,) in db.query(Order.user_id).filter(
+            Order.status == OrderStatus.STORED, Order.locker_id.isnot(None)
+        ).distinct().all()
+    }
+    users.sort(key=lambda u: (0 if u.id in stored_user_ids else 1, u.id))
+
     scored: List[Tuple[float, User]] = []
     best_score = -1.0
     best_user_id: Optional[int] = None
-    for user in query.all():
+    for user in users:
         try:
             score = score_against_enrolled(json.loads(user.face_data_json or "{}"), model_id, probes)
         except (TypeError, ValueError):

@@ -148,6 +148,8 @@ class FacePickupRequest(BaseModel):
     user_id: Optional[int] = Field(None, description="Claimed account; omit for 1:N matching")
     image: Optional[str] = Field(None, description="Single JPEG data URL from the locker camera")
     angles: Optional[Dict[str, str]] = Field(None, description="Pose -> JPEG data URL (multi-angle probe)")
+    embedding: Optional[List[float]] = Field(None, description="Pre-extracted 128-D SFace unit vector from Edge")
+    model_id: Optional[str] = Field(None, description="SHA-256 of SFace ONNX model used by Edge")
 
 
 # ---------------------------------------------------------------- Users & auth

@@ -265,26 +265,26 @@ def test_edge_api_client_fetch_lockers():
         },
         {"invalid": "item"},
     ]
-    with patch("edge.core.api_client.requests.get", return_value=ok_resp):
+    with patch.object(client.session, "get", return_value=ok_resp):
         lockers = client.fetch_lockers()
     assert lockers is not None and len(lockers) == 1
     assert lockers[0].locker_number == 1
     assert lockers[0].empty_distance_cm == 31.4
 
-    with patch("edge.core.api_client.requests.get", side_effect=requests.RequestException("down")):
+    with patch.object(client.session, "get", side_effect=requests.RequestException("down")):
         assert client.fetch_lockers() is None
 
     http_err_resp = MagicMock()
     http_err_resp.raise_for_status.side_effect = requests.HTTPError("500")
-    with patch("edge.core.api_client.requests.get", return_value=http_err_resp):
+    with patch.object(client.session, "get", return_value=http_err_resp):
         assert client.fetch_lockers() is None
 
     bad_json_resp = MagicMock()
     bad_json_resp.json.side_effect = ValueError("invalid json")
-    with patch("edge.core.api_client.requests.get", return_value=bad_json_resp):
+    with patch.object(client.session, "get", return_value=bad_json_resp):
         assert client.fetch_lockers() is None
 
     bad_resp = MagicMock()
     bad_resp.json.return_value = {"unexpected": "dict"}
-    with patch("edge.core.api_client.requests.get", return_value=bad_resp):
+    with patch.object(client.session, "get", return_value=bad_resp):
         assert client.fetch_lockers() is None
