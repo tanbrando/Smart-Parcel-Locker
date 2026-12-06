@@ -78,12 +78,7 @@ SERVO_UNLOCKED_ANGLE: float = 90.0
 SERVO_STEP_DEG: float = _env_float("SERVO_STEP_DEG", 2.0)
 SERVO_STEP_DELAY_SEC: float = _env_float("SERVO_STEP_DELAY_SEC", 0.025)
 
-# --- Door reed switches (active LOW: closed door pulls the pin to GND)
-ENABLE_DOOR_SWITCH: bool = _env_bool("ENABLE_DOOR_SWITCH", True)
-DOOR_SWITCH_PINS: Dict[int, int] = {1: 7, 2: 8, 3: 9, 4: 11}
-DOOR_SWITCH_CLOSED_ACTIVE_LOW: bool = True
-
-# --- HC-SR04 ultrasonic: shared TRIG, one ECHO per locker (ECHO needs a 1k/2k divider)
+# --- HC-SR04 ultrasonic: VCC=3.3V (ECHO 3.3V direct to GPIO), shared TRIG, one ECHO per locker
 ENABLE_ULTRASONIC: bool = _env_bool("ENABLE_ULTRASONIC", True)
 ULTRASONIC_TRIG_PIN: int = 5
 ULTRASONIC_ECHO_PINS: Dict[int, int] = {1: 6, 2: 13, 3: 19, 4: 26}
@@ -124,8 +119,6 @@ def validate_gpio_pinout() -> List[str]:
     claim(ULTRASONIC_TRIG_PIN, "ULTRASONIC_TRIG")
     for lid, pin in ULTRASONIC_ECHO_PINS.items():
         claim(pin, f"ULTRASONIC_ECHO_{lid}")
-    for lid, pin in DOOR_SWITCH_PINS.items():
-        claim(pin, f"DOOR_SWITCH_{lid}")
     for idx, pin in enumerate(KEYPAD_ROW_PINS, 1):
         claim(pin, f"KEYPAD_ROW_{idx}")
     for idx, pin in enumerate(KEYPAD_COL_PINS, 1):

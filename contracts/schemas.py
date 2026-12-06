@@ -62,7 +62,6 @@ class LockState(str, Enum):
 class LockDecision(str, Enum):
     LOCKED = "LOCKED"
     EMPTY_NOT_LOCKED = "EMPTY_NOT_LOCKED"
-    DOOR_OPEN = "DOOR_OPEN"
 
 
 # ---------------------------------------------------------------- Edge-internal results

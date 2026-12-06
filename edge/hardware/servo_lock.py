@@ -1,4 +1,4 @@
-"""Servo door latches (PWM 50 Hz) and reed-switch door sensors."""
+"""Servo door latches (PWM 50 Hz)."""
 import logging
 import time
 from typing import Any, Dict, List, Optional
@@ -6,9 +6,6 @@ from typing import Any, Dict, List, Optional
 from contracts.schemas import LockDecision, LockState
 from edge.config import (
     ACTIVE_LOCKER_IDS,
-    DOOR_SWITCH_CLOSED_ACTIVE_LOW,
-    DOOR_SWITCH_PINS,
-    ENABLE_DOOR_SWITCH,
     LOCKER_SERVO_PINS,
     MOCK_HARDWARE,
     SERVO_LOCKED_ANGLE,
@@ -34,11 +31,9 @@ class ServoLockController:
     def __init__(self, mock_mode: bool = MOCK_HARDWARE, active_lockers: Optional[List[int]] = None):
         self.mock_mode = mock_mode or not RPI_AVAILABLE
         self.servo_pins: Dict[int, int] = dict(LOCKER_SERVO_PINS)
-        self.door_switch_pins: Dict[int, int] = dict(DOOR_SWITCH_PINS)
         self.active_lockers: List[int] = list(active_lockers if active_lockers is not None else ACTIVE_LOCKER_IDS)
         self.lock_states: Dict[int, LockState] = {lid: LockState.LOCKED for lid in self.servo_pins}
         self.current_angles: Dict[int, float] = {lid: SERVO_LOCKED_ANGLE for lid in self.servo_pins}
-        self._mock_door_closed: Dict[int, bool] = {lid: True for lid in self.servo_pins}
         self.pwm_instances: Dict[int, Any] = {}
 
         if self.mock_mode:
@@ -57,23 +52,9 @@ class ServoLockController:
             time.sleep(0.3)
             pwm.ChangeDutyCycle(0)  # detach to avoid jitter/heat
             self.pwm_instances[lid] = pwm
-            if ENABLE_DOOR_SWITCH and lid in self.door_switch_pins:
-                GPIO.setup(self.door_switch_pins[lid], GPIO.IN, pull_up_down=GPIO.PUD_UP)
-        logger.info("Servos ready on lockers %s (door switch: %s)", self.active_lockers, ENABLE_DOOR_SWITCH)
+        logger.info("Servos ready on lockers %s", self.active_lockers)
 
-    # ------------------------------------------------------------ door sensor
-
-    def set_mock_door_closed(self, closed: bool, locker_id: int = 1) -> None:
-        self._mock_door_closed[locker_id] = closed
-
-    def is_door_closed(self, locker_id: int = 1) -> bool:
-        if self.mock_mode:
-            return self._mock_door_closed.get(locker_id, True)
-        pin = self.door_switch_pins.get(locker_id)
-        if not ENABLE_DOOR_SWITCH or pin is None:
-            return True
-        level = GPIO.input(pin)
-        return level == 0 if DOOR_SWITCH_CLOSED_ACTIVE_LOW else level == 1
+    # ------------------------------------------------------------ close confirmation
 
     def wait_for_door_closed(
         self,
@@ -82,18 +63,16 @@ class ServoLockController:
         poll_interval: float = 0.08,
         keypad: Optional[Any] = None,
     ) -> bool:
-        """Wait for the close key on the keypad or the reed switch. Without a switch, timeout counts as closed."""
+        """Wait for the close key ('C') on the keypad. Returns False on timeout."""
         if self.mock_mode:
-            return self.is_door_closed(locker_id)
+            return True
 
         deadline = time.time() + max(0.1, timeout_seconds)
         while time.time() < deadline:
             if keypad is not None and keypad.scan_single_key() == CLOSE_KEY:
                 return True
-            if ENABLE_DOOR_SWITCH and self.is_door_closed(locker_id):
-                return True
             time.sleep(poll_interval)
-        return True if not ENABLE_DOOR_SWITCH else self.is_door_closed(locker_id)
+        return False
 
     # ------------------------------------------------------------ servo
 
@@ -145,9 +124,7 @@ class ServoLockController:
         return closed
 
     def lock_if_occupied(self, locker_id: int = 1, sensor: Optional[UltrasonicSensor] = None) -> LockDecision:
-        """Lock only when the door is closed and a parcel is detected; otherwise stay unlocked."""
-        if not self.is_door_closed(locker_id):
-            return LockDecision.DOOR_OPEN
+        """Lock only when a parcel is detected; otherwise stay unlocked."""
         occupancy = (sensor or get_ultrasonic_sensor()).is_locker_occupied(locker_id)
         if occupancy.occupied:
             self.lock_door(locker_id)
@@ -180,10 +157,6 @@ def unlock_door(locker_id: int = 1) -> bool:
 
 def lock_door(locker_id: int = 1) -> bool:
     return get_servo_lock().lock_door(locker_id)
-
-
-def is_door_closed(locker_id: int = 1) -> bool:
-    return get_servo_lock().is_door_closed(locker_id)
 
 
 def get_lock_state(locker_id: int = 1) -> LockState:

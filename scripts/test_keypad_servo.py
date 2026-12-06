@@ -38,7 +38,6 @@ def prepare_full_partial_mode():
         {
             "MOCK_HARDWARE": "false",
             "CAMERA_MODE": "test",
-            "ENABLE_DOOR_SWITCH": "false",
             "ENABLE_ULTRASONIC": "false",
             "ACTIVE_LOCKER_IDS": "3,4",
         },
@@ -85,7 +84,7 @@ def prepare_full_partial_mode():
     print("==========================================================")
     print("✅ ĐÃ CẤU HÌNH XONG CHẾ ĐỘ CHẠY FULL (CHỈ KEYPAD + SERVO 3 & 4)")
     print("   • edge/.env: MOCK_HARDWARE=false, CAMERA_MODE=test,")
-    print("                ENABLE_ULTRASONIC=false, ENABLE_DOOR_SWITCH=false, ACTIVE_LOCKER_IDS=3,4")
+    print("                ENABLE_ULTRASONIC=false, ACTIVE_LOCKER_IDS=3,4")
     print("   • Database : Ngăn #1 & #2 -> MAINTENANCE | Ngăn #3 & #4 -> EMPTY")
     print("   • Đơn mẫu  : SPXVN048291048 (REGISTERED - khớp ảnh test camera)")
     print("")
@@ -103,7 +102,6 @@ def restore_full_mode():
         {
             "MOCK_HARDWARE": "false",
             "CAMERA_MODE": "raspberry",
-            "ENABLE_DOOR_SWITCH": "true",
             "ENABLE_ULTRASONIC": "true",
             "ACTIVE_LOCKER_IDS": "1,2,3,4",
         },
@@ -122,7 +120,7 @@ def restore_full_mode():
     finally:
         db.close()
 
-    print("✅ Đã khôi phục cấu hình đầy đủ 4 ngăn tủ (#1-#4) + HC-SR04 + Reed Switch.")
+    print("✅ Đã khôi phục cấu hình đầy đủ 4 ngăn tủ (#1-#4) + HC-SR04.")
 
 
 def _find_key_coords(key_char: str):

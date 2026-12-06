@@ -140,7 +140,6 @@ def test_edge_api_client_and_fsm_full_workflow():
 
     fsm = LockerStateMachine(api_client=mock_api)
     fsm.ultrasonic.set_mock_distance(18.0, locker_id=1)
-    fsm.lock.set_mock_door_closed(True, locker_id=1)
 
     with patch("time.sleep", return_value=None):
         assert fsm.handle_courier_deposit() is True
@@ -160,7 +159,6 @@ def test_fsm_rejects_deposit_when_locker_empty():
     )
     fsm = LockerStateMachine(api_client=mock_api)
     fsm.ultrasonic.set_mock_distance(35.0, locker_id=3)
-    fsm.lock.set_mock_door_closed(True, locker_id=3)
 
     with patch("time.sleep", return_value=None):
         assert fsm.handle_courier_deposit() is False
