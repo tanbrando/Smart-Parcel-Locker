@@ -50,11 +50,11 @@ Nếu chưa lắp đủ linh kiện, đặt các biến sau trong `edge/.env`:
 Tắt `run_all.sh` trước khi test để tránh lỗi GPIO busy. Kích hoạt môi trường bằng `source .venv/bin/activate && export PYTHONPATH=.`
 
 ```bash
+./run_all.sh --test-hw --display                       # test hợp nhất toàn bộ phần cứng qua Keypad + LCD + Camera X11
+python scripts/test_hardware.py --preview              # chạy trực tiếp công cụ test hợp nhất
+python scripts/calibrate_lockers.py --save-env         # đo & lưu chiều cao rỗng thực tế của 4 ngăn vào DB + edge/.env
 sudo i2cdetect -y 1                                    # LCD hiện ở địa chỉ 27
-python -c "from edge.hardware.indicators import IndicatorController as I; i=I(mock_mode=False); i.display_message('Smart Locker','LCD OK'); i.success_sound(); i.cleanup()"
 python scripts/test_ultrasonic.py [--lockers 1,2] [--once] [--calibrate]
-python scripts/test_keypad_servo.py                     # keypad + servo 3, 4
-python scripts/test_keypad_servo.py --prep-full         # cấu hình để chạy run_all.sh chỉ với keypad + servo 3, 4
-python scripts/test_keypad_servo.py --restore-full      # khôi phục cấu hình đủ 4 ngăn
+python scripts/test_keypad_servo.py                    # test riêng keypad + servo 3, 4
 rpicam-hello --list-cameras && python edge/test/test_camera_scanner.py --mode raspberry
 ```
