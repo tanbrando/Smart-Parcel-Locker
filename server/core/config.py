@@ -16,11 +16,6 @@ class Settings(BaseSettings):
     SECRET_KEY: str = "supersecretkey-smart-parcel-locker-change-in-production"
     DATABASE_URL: str = "sqlite:///./parcel_locker.db"
 
-    TELEGRAM_BOT_TOKEN: Optional[str] = None
-    TELEGRAM_DEFAULT_CHAT_ID: Optional[int] = None
-    TELEGRAM_BOT_USERNAME: str = "SmartParcelLockerBot"
-    ENABLE_TELEGRAM_BOT_POLLING: bool = True
-
     FACE_DEVICE_KEY: Optional[str] = None
     FACE_YUNET: str = str(FACE_MODELS_DIR / "face_detection_yunet_2023mar.onnx")
     FACE_SFACE: str = str(FACE_MODELS_DIR / "face_recognition_sface_2021dec.onnx")
@@ -37,7 +32,7 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
-    @field_validator("TELEGRAM_BOT_TOKEN", "TELEGRAM_DEFAULT_CHAT_ID", "FACE_DEVICE_KEY", mode="before")
+    @field_validator("FACE_DEVICE_KEY", mode="before")
     @classmethod
     def _blank_to_none(cls, value):
         return None if isinstance(value, str) and not value.strip() else value

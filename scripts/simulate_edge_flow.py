@@ -20,7 +20,7 @@ def run(server: str) -> None:
         requests.post(
             f"{api}/orders/register-screenshot",
             files={"image": ("SPXVN048291048_screenshot.png", b"fake-screenshot", "image/png")},
-            data={"telegram_chat_id": 123456789},
+            data={"user_id": 1},
         ),
         201,
     )["data"]

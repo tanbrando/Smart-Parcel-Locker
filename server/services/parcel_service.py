@@ -22,7 +22,6 @@ from server.core.config import settings
 from server.core.security import generate_otp, is_otp_expired, otp_rate_limiter
 from server.db.models import AccessLog, Locker, Order, User
 from server.services.face import FACE_MATCH_THRESHOLD, score_against_enrolled
-from server.services.telegram.notifier import notifier
 
 logger = logging.getLogger("server.services.parcel")
 
@@ -39,10 +38,6 @@ def _log(db: Session, action: AccessAction, details: str, locker: Optional[Locke
     ))
 
 
-def _chat_id(order: Order) -> Optional[int]:
-    return (order.user.telegram_chat_id if order.user else None) or settings.TELEGRAM_DEFAULT_CHAT_ID
-
-
 def _label(order: Order) -> str:
     return order.tracking_number or f"ORD-{order.id}"
 
@@ -55,7 +50,7 @@ def _has_other_user_parcel(db: Session, locker: Locker, user_id: int, statuses=A
     ).first() is not None
 
 
-# ---------------------------------------------------------------- registration (web upload / Telegram photo)
+# ---------------------------------------------------------------- registration (web upload)
 
 class OrderAlreadyProcessed(Exception):
     def __init__(self, order: Order):
@@ -219,13 +214,6 @@ def confirm_deposit(db: Session, req: DepositConfirmationRequest) -> Optional[De
              f"HC-SR04 saw no change: {distance_text} vs reference {reference_cm:.1f}cm", locker, order)
     db.commit()
 
-    notifier.notify_parcel_deposited(
-        chat_id=_chat_id(order),
-        tracking_number=_label(order),
-        locker_number=locker.locker_number,
-        otp_code=otp_code,
-        image_base64=req.image_base64,
-    )
     return DepositConfirmationResponse(
         success=True,
         status=OrderStatus.STORED,
@@ -271,7 +259,6 @@ def collect_orders(
          f"Collected {len(collected)} parcel(s) [{labels}] from Locker #{locker_number}", locker, order)
     db.commit()
 
-    notifier.notify_parcel_collected(chat_id=_chat_id(order), tracking_number=labels, locker_number=locker_number)
     suffix = f" ({len(collected)} kiện hàng)" if len(collected) > 1 else ""
     return OtpVerificationResponse(
         valid=True,

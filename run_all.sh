@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Chạy FastAPI Server (Web + Telegram Bot) và/hoặc Edge Controller. Xem: ./run_all.sh --help
+# Chạy FastAPI Server (Web Portal + API) và/hoặc Edge Controller. Xem: ./run_all.sh --help
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -91,7 +91,6 @@ server_command() {
     done
     echo "Web: http://$(lan_ip):$PORT"
     $HTTPS && echo "HTTPS (camera): https://$(lan_ip):$HTTPS_PORT/portal"
-    python -c "from server.core.config import settings as s; print('Telegram bot:', 'bật' if s.TELEGRAM_BOT_TOKEN else 'tắt (chưa có TELEGRAM_BOT_TOKEN)')"
 }
 
 wait_for_health() {

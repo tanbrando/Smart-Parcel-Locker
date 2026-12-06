@@ -156,7 +156,6 @@ class FacePickupRequest(BaseModel):
 class UserCreateRequest(BaseModel):
     full_name: str
     phone: str
-    telegram_chat_id: Optional[int] = None
     password: Optional[str] = "123456"
     role: UserRole = UserRole.USER
 
@@ -167,7 +166,6 @@ class UserResponse(BaseModel):
     phone: str
     phone_last4: str
     role: UserRole = UserRole.USER
-    telegram_chat_id: Optional[int] = None
     face_auth_enabled: bool = False
     face_registered: bool = False
     face_angles_enrolled: List[str] = Field(default_factory=list)

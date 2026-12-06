@@ -23,48 +23,10 @@
         </div>
       </div>
 
-      <div class="two-col-grid">
-        <div class="bento-card">
-          <div class="bento-header">
-            <div class="bento-title"><span data-fa="paper-plane"></span> Telegram Bot</div>
-          </div>
-
-          <div class="form-group">
-            <label for="simTgChatId">Chat ID</label>
-            <input type="number" id="simTgChatId" class="form-control" value="123456789">
-          </div>
-
-          <div class="form-group">
-            <label for="simTgText">Lệnh / tin nhắn</label>
-            <div class="input-row">
-              <input type="text" id="simTgText" class="form-control" placeholder="/start 1, /orders, /help">
-              <button onclick="sendTgSimText()" class="icon-btn dark" title="Gửi" aria-label="Gửi lệnh"><span data-fa="paper-plane"></span></button>
-            </div>
-          </div>
-
-          <div style="display:flex; gap:6px; flex-wrap:wrap; margin-bottom:14px;">
-            <button onclick="setTgCmd('/start')" class="action-pill-btn secondary sm">/start</button>
-            <button onclick="setTgCmd('/orders')" class="action-pill-btn secondary sm">/orders</button>
-            <button onclick="setTgCmd('/lockers')" class="action-pill-btn secondary sm">/lockers</button>
-            <button onclick="setTgCmd('/profile')" class="action-pill-btn secondary sm">/profile</button>
-            <button onclick="setTgCmd('/help')" class="action-pill-btn secondary sm">/help</button>
-            <button onclick="setTgCmd('/unlink')" class="action-pill-btn secondary sm" style="color:var(--danger);">/unlink</button>
-          </div>
-
-          <div class="form-group">
-            <label for="simTgFile"><span data-fa="image"></span> Ảnh đơn hàng (OCR)</label>
-            <div class="input-row">
-              <input type="file" id="simTgFile" accept="image/*" class="form-control" style="font-size:0.85rem; padding:8px 10px;">
-              <button onclick="sendTgSimPhoto()" class="icon-btn" title="Gửi ảnh" aria-label="Gửi ảnh"><span data-fa="cloud-arrow-up"></span></button>
-            </div>
-          </div>
-
-          <div id="simTgConsole" class="terminal-window" style="display:none;"></div>
+      <div class="bento-card">
+        <div class="bento-header">
+          <div class="bento-title"><span data-fa="terminal"></span> Edge (Raspberry Pi)</div>
         </div>
-        <div class="bento-card">
-          <div class="bento-header">
-            <div class="bento-title"><span data-fa="terminal"></span> Edge (Raspberry Pi)</div>
-          </div>
 
           <div class="pipeline-stage" style="margin-bottom:12px;">
             <div class="sim-step-title"><span data-fa="camera"></span> 1. Quét đơn</div>
@@ -93,7 +55,6 @@
           </div>
 
           <div id="simEdgeConsole" class="terminal-window" style="display:none;"></div>
-        </div>
       </div>
     </main>
   </div>

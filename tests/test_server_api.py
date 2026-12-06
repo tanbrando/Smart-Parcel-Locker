@@ -39,7 +39,6 @@ def init_test_db(session):
         phone_last4="3456",
         role="USER",
         password_hash=hash_password("123456"),
-        telegram_chat_id=123456789,
     )
     u2 = User(
         id=2,
@@ -48,7 +47,6 @@ def init_test_db(session):
         phone_last4="4321",
         role="USER",
         password_hash=hash_password("123456"),
-        telegram_chat_id=987654321,
     )
     admin = User(
         id=3,
@@ -57,7 +55,6 @@ def init_test_db(session):
         phone_last4="0000",
         role="ADMIN",
         password_hash=hash_password("admin123"),
-        telegram_chat_id=None,
     )
     session.add_all([u1, u2, admin])
 
@@ -79,14 +76,6 @@ def setup_db():
     yield
 
 
-@pytest.fixture(autouse=True)
-def mute_telegram(monkeypatch):
-    sent = []
-    monkeypatch.setattr(parcel_service.notifier, "send_message", lambda *a, **k: sent.append(a) or True)
-    monkeypatch.setattr(parcel_service.notifier, "send_photo", lambda *a, **k: sent.append(a) or True)
-    return sent
-
-
 @pytest.fixture
 def db_session():
     db = TestingSessionLocal()
@@ -105,7 +94,7 @@ def test_health_endpoint():
 def test_seed_data_initialization(db_session):
     users = db_session.query(User).all()
     assert len(users) >= 2
-    tan_user = db_session.query(User).filter(User.telegram_chat_id == 123456789).first()
+    tan_user = db_session.query(User).filter(User.id == 1).first()
     assert tan_user is not None
     assert tan_user.full_name == "Nguyễn Minh Tấn"
     assert tan_user.phone_last4 == "3456"
@@ -117,7 +106,7 @@ def test_seed_data_initialization(db_session):
         assert l.empty_distance_cm == 35.0
 
 
-def test_register_screenshot_with_telegram_id(db_session):
+def test_register_screenshot_with_user_id(db_session):
     import io
     from fastapi import UploadFile
 
@@ -128,7 +117,7 @@ def test_register_screenshot_with_telegram_id(db_session):
 
     res = orders.register_order_from_screenshot(
         image=upload_file,
-        telegram_chat_id=123456789,
+        user_id=1,
         expected_weight=520,
         db=db_session,
     )
@@ -143,13 +132,13 @@ def test_register_screenshot_with_telegram_id(db_session):
     # Verify database state
     saved_order = db_session.query(Order).filter(Order.id == data.order_id).first()
     assert saved_order is not None
-    assert saved_order.user.telegram_chat_id == 123456789
+    assert saved_order.user_id == 1
     assert saved_order.expected_weight == 520
     assert saved_order.status == OrderStatus.REGISTERED
 
 
 def test_verify_package_tracking_and_phone_fallback(db_session):
-    user = db_session.query(User).filter(User.telegram_chat_id == 123456789).first()
+    user = db_session.query(User).filter(User.id == 1).first()
     order = Order(
         user_id=user.id,
         tracking_number="SPXVN048291048",
@@ -300,13 +289,18 @@ def test_create_user_endpoint(db_session):
     payload = UserCreateRequest(
         full_name="Do Van A",
         phone="0933112233",
-        telegram_chat_id=998877,
     )
     user = orders.create_user(payload=payload, db=db_session, session=None)
     assert user.full_name == "Do Van A"
     assert user.phone == "0933112233"
     assert user.phone_last4 == "2233"
-    assert user.telegram_chat_id == 998877
+
+
+def test_telegram_routes_removed():
+    from server.main import app
+
+    route_paths = [getattr(r, "path", "") for r in app.routes]
+    assert not any("telegram" in p for p in route_paths)
 
 
 def test_lockers_maintenance_and_logs(db_session):

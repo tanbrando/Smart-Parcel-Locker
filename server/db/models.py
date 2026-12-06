@@ -31,7 +31,6 @@ class User(Base):
     phone_last4 = Column(String(4), index=True, nullable=False)
     role = Column(String(20), default="USER", nullable=False)
     password_hash = Column(String(128), default="123456", nullable=False)
-    telegram_chat_id = Column(BigInteger, unique=True, nullable=True)
     face_auth_enabled = Column(Integer, default=0, nullable=False)
     face_registered = Column(Integer, default=0, nullable=False)
     face_data_json = Column(Text, nullable=True)

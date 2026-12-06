@@ -8,58 +8,6 @@
     box.scrollTop = box.scrollHeight;
   }
 
-  // ---- Telegram bot ----
-
-  async function postTelegram(body, errorLabel) {
-    try {
-      const data = await window.SmartApi.post("/telegram/simulate-command", body);
-      appendToConsole("simTgConsole", `< [SmartLocker Bot]:\n${data.response}\n`);
-      await window.AdminShell.refreshData();
-      return true;
-    } catch (err) {
-      appendToConsole("simTgConsole", `< [${err.status ? err.message : errorLabel}]\n`);
-      return false;
-    }
-  }
-
-  async function sendTgSimText() {
-    const chatId = parseInt($("simTgChatId").value, 10);
-    const input = $("simTgText");
-    const text = input.value.trim();
-    if (!text) return;
-
-    appendToConsole("simTgConsole", `\n> [Khách hàng ${chatId}]: ${text}\n`);
-    if (await postTelegram({ chat_id: chatId, text }, "Lỗi kết nối Bot API")) {
-      input.value = "";
-    }
-  }
-
-  function setTgCmd(cmd) {
-    $("simTgText").value = cmd;
-    sendTgSimText();
-  }
-
-  function sendTgSimPhoto() {
-    const chatId = parseInt($("simTgChatId").value, 10);
-    const fileInput = $("simTgFile");
-    const file = fileInput.files && fileInput.files[0];
-    if (!file) {
-      alert("Vui lòng chọn 1 file ảnh.");
-      return;
-    }
-
-    const reader = new FileReader();
-    reader.onload = async (e) => {
-      const photoBase64 = e.target.result.split(",")[1];
-      appendToConsole("simTgConsole", `\n> [Khách ${chatId}]: [Gửi ảnh: ${file.name}]\n`);
-      const body = { chat_id: chatId, photo_base64: photoBase64, filename: file.name };
-      if (await postTelegram(body, "Lỗi bóc tách OCR ảnh")) {
-        fileInput.value = "";
-      }
-    };
-    reader.readAsDataURL(file);
-  }
-
   // ---- Edge (Raspberry Pi) endpoints; non-2xx responses are printed, not thrown ----
 
   async function postEdge(path, body, requestLabel) {
@@ -107,6 +55,6 @@
     await postEdge("/pi/verify-otp", { otp_code: otp }, `[Keypad] POST /pi/verify-otp { otp_code: "${otp}" }`);
   }
 
-  Object.assign(window, { sendTgSimText, setTgCmd, sendTgSimPhoto, simEdgeVerify, simEdgeDeposit, simEdgeOtp });
+  Object.assign(window, { simEdgeVerify, simEdgeDeposit, simEdgeOtp });
   window.AdminShell.start("simulator", () => window.AdminShell.refreshData());
 })();

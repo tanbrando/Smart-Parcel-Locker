@@ -40,41 +40,23 @@ def _get_or_404(db: Session, model, obj_id: int, label: str):
     return obj
 
 
-def _resolve_uploader(db: Session, telegram_chat_id: Optional[int], user_id: Optional[int]) -> User:
-    """Telegram chat wins; else user_id (linking the chat if new); else auto-create a Telegram user."""
-    user = db.query(User).filter(User.telegram_chat_id == telegram_chat_id).first() if telegram_chat_id else None
-    if not user and user_id:
-        user = db.get(User, user_id)
-        if user and telegram_chat_id and not user.telegram_chat_id:
-            user.telegram_chat_id = telegram_chat_id
-            db.commit()
-    if not user and telegram_chat_id:
-        digits = str(abs(telegram_chat_id))
-        user = User(
-            full_name=f"Telegram User {telegram_chat_id}",
-            phone=f"09{digits[:8]}",
-            phone_last4=digits[-4:],
-            telegram_chat_id=telegram_chat_id,
-            password_hash=hash_password(DEFAULT_PASSWORD),
-        )
-        db.add(user)
-        db.commit()
-        db.refresh(user)
+def _resolve_uploader(db: Session, user_id: Optional[int]) -> User:
+    """Resolve the uploading user by user_id, falling back to the first seeded user."""
+    user = db.get(User, user_id) if user_id else None
     user = user or db.query(User).first()
     if not user:
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, "No user found. Provide a valid user_id or telegram_chat_id.")
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "No user found. Provide a valid user_id.")
     return user
 
 
 @router.post("/register-screenshot", response_model=ScreenshotRegisterResponse, status_code=status.HTTP_201_CREATED)
 def register_order_from_screenshot(
     image: UploadFile = File(...),
-    telegram_chat_id: Optional[int] = Form(None),
     user_id: Optional[int] = Form(None),
     expected_weight: Optional[int] = Form(None),
     db: Session = Depends(get_db),
 ):
-    user = _resolve_uploader(db, telegram_chat_id, user_id)
+    user = _resolve_uploader(db, user_id)
     parsed = ScreenshotOcrService.parse_screenshot(image.file.read(), filename=image.filename or "")
     weight = expected_weight if expected_weight is not None else parsed.get("expected_weight", 500)
     try:
@@ -147,18 +129,8 @@ def create_user(
         phone_last4=phone[-4:],
         role=payload.role.value,
         password_hash=hash_password((payload.password or "").strip() or DEFAULT_PASSWORD),
-        telegram_chat_id=payload.telegram_chat_id,
     )
     db.add(user)
-    db.commit()
-    db.refresh(user)
-    return user
-
-
-@router.post("/users/{user_id}/unlink-telegram", response_model=UserResponse)
-def unlink_user_telegram(user_id: int, db: Session = Depends(get_db)):
-    user = _get_or_404(db, User, user_id, "User")
-    user.telegram_chat_id = None
     db.commit()
     db.refresh(user)
     return user
