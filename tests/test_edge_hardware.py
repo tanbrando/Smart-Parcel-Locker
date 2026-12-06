@@ -1,7 +1,7 @@
 """HC-SR04 ultrasonic sensor and servo lock (mock mode): filtering, occupancy, lock decisions, pinout."""
 from contracts.schemas import LockState, LockDecision, OccupancyResult
 from edge.hardware.ultrasonic_sensor import UltrasonicSensor, measure_distance_cm, is_locker_occupied
-from edge.hardware.servo_lock import ServoLockController, unlock_door, lock_door, is_door_closed, get_lock_state
+from edge.hardware.servo_lock import ServoLockController, unlock_door, lock_door, get_lock_state
 
 
 def test_ultrasonic_mock_distance_and_filtering():
@@ -61,27 +61,30 @@ def test_lock_if_occupied_logic():
     lock = ServoLockController(mock_mode=True)
     sensor = UltrasonicSensor(mock_mode=True, baseline_empty_cm=35.0, occupied_margin_cm=1.0)
 
-    # --- Case 1: Door is physically OPEN ---
+    # --- Case 1: Parcel PRESENT (delta >= 1.0cm) -> LOCK ---
     lock.unlock_door(1)
-    lock.set_mock_door_closed(False, locker_id=1)
-    sensor.set_mock_distance(15.0, locker_id=1)  # Parcel is inside but door is open
-    decision = lock.lock_if_occupied(locker_id=1, sensor=sensor)
-    assert decision == LockDecision.DOOR_OPEN
-    assert lock.get_lock_state(1) == LockState.UNLOCKED
-
-    # --- Case 2: Door CLOSED + Parcel PRESENT (delta >= 1.0cm) -> LOCK ---
-    lock.set_mock_door_closed(True, locker_id=1)
     sensor.set_mock_distance(33.8, locker_id=1)  # 1.2cm delta >= 1.0cm
     decision = lock.lock_if_occupied(locker_id=1, sensor=sensor)
     assert decision == LockDecision.LOCKED
     assert lock.get_lock_state(1) == LockState.LOCKED
 
-    # --- Case 3: Door CLOSED + EMPTY (No Parcel) -> REMAIN UNLOCKED ---
-    lock.set_mock_door_closed(True, locker_id=1)
+    # --- Case 2: EMPTY (No Parcel) -> REMAIN UNLOCKED ---
     sensor.set_mock_distance(34.6, locker_id=1)  # 0.4cm delta < 1.0cm -> Empty
     decision = lock.lock_if_occupied(locker_id=1, sensor=sensor)
     assert decision == LockDecision.EMPTY_NOT_LOCKED
     assert lock.get_lock_state(1) == LockState.UNLOCKED
+
+
+def test_wait_for_door_closed_returns_false_on_timeout_without_close_key():
+    from unittest.mock import MagicMock
+
+    lock = ServoLockController(mock_mode=True)
+    lock.mock_mode = False
+    keypad = MagicMock()
+    keypad.scan_single_key.return_value = None
+    assert lock.wait_for_door_closed(locker_id=1, timeout_seconds=0.05, poll_interval=0.01, keypad=keypad) is False
+    assert not hasattr(lock, "door_switch_pins")
+    assert not hasattr(lock, "is_door_closed")
 
 
 def test_auto_baseline_1cm_delta_and_close_all_open_doors():
@@ -114,7 +117,6 @@ def test_module_level_convenience_functions():
     assert get_lock_state(1) == LockState.UNLOCKED
     assert lock_door(1) is True
     assert get_lock_state(1) == LockState.LOCKED
-    assert is_door_closed(1) is True
 
     # Test ultrasonic functions
     import edge.hardware.ultrasonic_sensor as us_mod
@@ -129,7 +131,6 @@ def test_four_lockers_supported():
     lock = ServoLockController(mock_mode=True)
     sensor = UltrasonicSensor(mock_mode=True, baseline_empty_cm=35.0, occupied_margin_cm=5.0)
     assert sorted(lock.servo_pins.keys()) == [1, 2, 3, 4]
-    assert sorted(lock.door_switch_pins.keys()) == [1, 2, 3, 4]
     assert isinstance(sensor.trig_pin, int)  # one shared TRIG pin
     assert sorted(sensor.echo_pins.keys()) == [1, 2, 3, 4]
 
@@ -160,7 +161,6 @@ def test_fsm_sends_ultrasonic_distance_to_server():
     sensor = UltrasonicSensor(mock_mode=True, baseline_empty_cm=35.0, occupied_margin_cm=5.0)
     sensor.set_mock_distance(13.5, locker_id=2)
     lock = ServoLockController(mock_mode=True)
-    lock.set_mock_door_closed(True, locker_id=2)
 
     mock_api = MagicMock(spec=EdgeApiClient)
     mock_api.request_door_unlock.return_value = PackageVerificationResponse(
@@ -265,26 +265,26 @@ def test_edge_api_client_fetch_lockers():
         },
         {"invalid": "item"},
     ]
-    with patch("edge.core.api_client.requests.get", return_value=ok_resp):
+    with patch.object(client.session, "get", return_value=ok_resp):
         lockers = client.fetch_lockers()
     assert lockers is not None and len(lockers) == 1
     assert lockers[0].locker_number == 1
     assert lockers[0].empty_distance_cm == 31.4
 
-    with patch("edge.core.api_client.requests.get", side_effect=requests.RequestException("down")):
+    with patch.object(client.session, "get", side_effect=requests.RequestException("down")):
         assert client.fetch_lockers() is None
 
     http_err_resp = MagicMock()
     http_err_resp.raise_for_status.side_effect = requests.HTTPError("500")
-    with patch("edge.core.api_client.requests.get", return_value=http_err_resp):
+    with patch.object(client.session, "get", return_value=http_err_resp):
         assert client.fetch_lockers() is None
 
     bad_json_resp = MagicMock()
     bad_json_resp.json.side_effect = ValueError("invalid json")
-    with patch("edge.core.api_client.requests.get", return_value=bad_json_resp):
+    with patch.object(client.session, "get", return_value=bad_json_resp):
         assert client.fetch_lockers() is None
 
     bad_resp = MagicMock()
     bad_resp.json.return_value = {"unexpected": "dict"}
-    with patch("edge.core.api_client.requests.get", return_value=bad_resp):
+    with patch.object(client.session, "get", return_value=bad_resp):
         assert client.fetch_lockers() is None

@@ -16,13 +16,14 @@ from contracts.schemas import (
     OtpVerificationResponse,
     PackageVerificationRequest,
     PackageVerificationResponse,
+    PickupConfirmationRequest,
+    PickupConfirmationResponse,
     UserNotificationItem,
 )
 from server.core.config import settings
 from server.core.security import generate_otp, is_otp_expired, otp_rate_limiter
 from server.db.models import AccessLog, Locker, Order, User
 from server.services.face import FACE_MATCH_THRESHOLD, score_against_enrolled
-from server.services.telegram.notifier import notifier
 
 logger = logging.getLogger("server.services.parcel")
 
@@ -39,10 +40,6 @@ def _log(db: Session, action: AccessAction, details: str, locker: Optional[Locke
     ))
 
 
-def _chat_id(order: Order) -> Optional[int]:
-    return (order.user.telegram_chat_id if order.user else None) or settings.TELEGRAM_DEFAULT_CHAT_ID
-
-
 def _label(order: Order) -> str:
     return order.tracking_number or f"ORD-{order.id}"
 
@@ -55,7 +52,7 @@ def _has_other_user_parcel(db: Session, locker: Locker, user_id: int, statuses=A
     ).first() is not None
 
 
-# ---------------------------------------------------------------- registration (web upload / Telegram photo)
+# ---------------------------------------------------------------- registration (web upload)
 
 class OrderAlreadyProcessed(Exception):
     def __init__(self, order: Order):
@@ -219,13 +216,6 @@ def confirm_deposit(db: Session, req: DepositConfirmationRequest) -> Optional[De
              f"HC-SR04 saw no change: {distance_text} vs reference {reference_cm:.1f}cm", locker, order)
     db.commit()
 
-    notifier.notify_parcel_deposited(
-        chat_id=_chat_id(order),
-        tracking_number=_label(order),
-        locker_number=locker.locker_number,
-        otp_code=otp_code,
-        image_base64=req.image_base64,
-    )
     return DepositConfirmationResponse(
         success=True,
         status=OrderStatus.STORED,
@@ -235,44 +225,25 @@ def confirm_deposit(db: Session, req: DepositConfirmationRequest) -> Optional[De
     )
 
 
-# ---------------------------------------------------------------- recipient pickup
+# ---------------------------------------------------------------- recipient pickup (2-phase)
 
-def collect_orders(
+def authorize_pickup(
     db: Session, order: Order, candidates: Sequence[Order], verified_message: str = "Mã chính xác"
 ) -> OtpVerificationResponse:
-    """Mark every candidate in `order`'s locker COLLECTED and free the locker if nothing else remains."""
+    """Authorize locker unlock without finalizing COLLECTED until Edge confirms parcel removal."""
     locker = order.locker
-    collected = [o for o in candidates if locker is None or o.locker_id == locker.id]
-    ids = {o.id for o in collected}
-    claimed = db.query(Order).filter(Order.id.in_(ids), Order.status == OrderStatus.STORED).update(
-        {Order.status: OrderStatus.COLLECTED}, synchronize_session=False
-    )
-    if claimed != len(ids):
-        db.rollback()
-        return OtpVerificationResponse(message="Parcel pickup already processed.")
-
-    now = datetime.now(timezone.utc)
-    for o in collected:
-        o.status = OrderStatus.COLLECTED
-        o.collected_at = now
-        o.otp_code = None
-
     locker_number = locker.locker_number if locker else None
-    if locker:
-        remaining = db.query(Order.id).filter(
-            Order.locker_id == locker.id, Order.status == OrderStatus.STORED, ~Order.id.in_(ids)
-        ).count()
-        if remaining == 0:
-            locker.status = LockerStatus.EMPTY
-            locker.current_distance_cm = locker.empty_distance_cm or DEFAULT_EMPTY_DISTANCE_CM
-
-    labels = ", ".join(_label(o) for o in collected)
-    _log(db, AccessAction.COLLECTED,
-         f"Collected {len(collected)} parcel(s) [{labels}] from Locker #{locker_number}", locker, order)
+    same_locker = [o for o in candidates if locker is None or o.locker_id == locker.id]
+    labels = ", ".join(_label(o) for o in same_locker)
+    _log(
+        db,
+        AccessAction.DOOR_OPEN,
+        f"Pickup authorized ({verified_message}) for {len(same_locker)} parcel(s) [{labels}] in Locker #{locker_number}",
+        locker,
+        order,
+    )
     db.commit()
-
-    notifier.notify_parcel_collected(chat_id=_chat_id(order), tracking_number=labels, locker_number=locker_number)
-    suffix = f" ({len(collected)} kiện hàng)" if len(collected) > 1 else ""
+    suffix = f" ({len(same_locker)} kiện hàng)" if len(same_locker) > 1 else ""
     return OtpVerificationResponse(
         valid=True,
         locker_number=locker_number,
@@ -281,8 +252,91 @@ def collect_orders(
     )
 
 
+def confirm_pickup(db: Session, req: PickupConfirmationRequest) -> Optional[PickupConfirmationResponse]:
+    """Finalize COLLECTED when HC-SR04 confirms the locker is empty; otherwise keep STORED & OTP intact."""
+    order = db.get(Order, req.order_id)
+    locker = db.query(Locker).filter(Locker.locker_number == req.locker_number).first()
+    if not order or not locker or order.status != OrderStatus.STORED or order.locker_id != locker.id:
+        return None
+
+    same_user_stored = (
+        db.query(Order)
+        .filter(
+            Order.locker_id == locker.id,
+            Order.user_id == order.user_id,
+            Order.status == OrderStatus.STORED,
+        )
+        .order_by(Order.id)
+        .all()
+    )
+    labels = ", ".join(_label(o) for o in same_user_stored)
+
+    if not req.parcel_taken:
+        if req.distance_cm is not None:
+            locker.current_distance_cm = req.distance_cm
+        _log(
+            db,
+            AccessAction.SENSOR_CHECK_FAIL,
+            f"Parcel still detected in Locker #{locker.locker_number} after pickup attempt "
+            f"[{labels}] (HC-SR04: {req.distance_cm}cm vs empty {req.empty_distance_cm}cm)",
+            locker,
+            order,
+        )
+        db.commit()
+        return PickupConfirmationResponse(
+            success=False,
+            status=OrderStatus.STORED,
+            parcel_taken=False,
+            distance_cm=req.distance_cm,
+            message="Phát hiện hàng vẫn còn trong ngăn. Đơn hàng được giữ nguyên để bạn lấy lại.",
+        )
+
+    ids = {o.id for o in same_user_stored}
+    claimed = db.query(Order).filter(Order.id.in_(ids), Order.status == OrderStatus.STORED).update(
+        {Order.status: OrderStatus.COLLECTED}, synchronize_session=False
+    )
+    if claimed != len(ids):
+        db.rollback()
+        return PickupConfirmationResponse(
+            success=False,
+            status=OrderStatus.COLLECTED,
+            parcel_taken=False,
+            distance_cm=req.distance_cm,
+            message="Parcel pickup already processed.",
+        )
+
+    now = datetime.now(timezone.utc)
+    for o in same_user_stored:
+        o.status = OrderStatus.COLLECTED
+        o.collected_at = now
+        o.otp_code = None
+
+    remaining = db.query(Order.id).filter(
+        Order.locker_id == locker.id, Order.status == OrderStatus.STORED, ~Order.id.in_(ids)
+    ).count()
+    if remaining == 0:
+        locker.status = LockerStatus.EMPTY
+        locker.current_distance_cm = locker.empty_distance_cm or DEFAULT_EMPTY_DISTANCE_CM
+
+    _log(
+        db,
+        AccessAction.COLLECTED,
+        f"Collected {len(same_user_stored)} parcel(s) [{labels}] from Locker #{locker.locker_number}",
+        locker,
+        order,
+    )
+    db.commit()
+    return PickupConfirmationResponse(
+        success=True,
+        status=OrderStatus.COLLECTED,
+        parcel_taken=True,
+        distance_cm=req.distance_cm,
+        message=f"Đã xác nhận lấy hàng thành công từ ngăn số {locker.locker_number}.",
+    )
+
+
 def verify_otp(db: Session, otp_code: str) -> OtpVerificationResponse:
-    """Checks the station-wide rate limit, then collects every stored parcel sharing this OTP."""
+    """Checks the station-wide rate limit, then authorizes opening the locker holding this OTP."""
     if otp_rate_limiter.is_locked():
         return OtpVerificationResponse(
             remaining_attempts=0,
@@ -306,19 +360,27 @@ def verify_otp(db: Session, otp_code: str) -> OtpVerificationResponse:
         )
 
     otp_rate_limiter.reset()
-    return collect_orders(db, matches[0], matches)
+    return authorize_pickup(db, matches[0], matches)
 
 
 def verify_face(db: Session, model_id: str, probes: List, user_id: Optional[int] = None) -> OtpVerificationResponse:
-    """1:N (or 1:1 when user_id is given) match against enrolled users, then open their locker."""
+    """1:N (or 1:1 when user_id is given) match against enrolled users, prioritizing users with STORED parcels."""
     query = db.query(User).filter(User.face_auth_enabled == 1, User.face_registered == 1)
     if user_id is not None:
         query = query.filter(User.id == user_id)
 
+    users = query.all()
+    stored_user_ids = {
+        uid for (uid,) in db.query(Order.user_id).filter(
+            Order.status == OrderStatus.STORED, Order.locker_id.isnot(None)
+        ).distinct().all()
+    }
+    users.sort(key=lambda u: (0 if u.id in stored_user_ids else 1, u.id))
+
     scored: List[Tuple[float, User]] = []
     best_score = -1.0
     best_user_id: Optional[int] = None
-    for user in query.all():
+    for user in users:
         try:
             score = score_against_enrolled(json.loads(user.face_data_json or "{}"), model_id, probes)
         except (TypeError, ValueError):
@@ -348,7 +410,7 @@ def verify_face(db: Session, model_id: str, probes: List, user_id: Optional[int]
         for order in stored:
             if order.locker and not _has_other_user_parcel(db, order.locker, user.id, (OrderStatus.STORED,)):
                 logger.info("Face ID matched user #%d (score %.3f) -> locker #%d", user.id, score, order.locker.locker_number)
-                return collect_orders(db, order, stored, verified_message=f"Face ID ({user.full_name})")
+                return authorize_pickup(db, order, stored, verified_message=f"Face ID ({user.full_name})")
 
     return OtpVerificationResponse(message=f"Xin chào {scored[0][1].full_name}, hiện không có kiện hàng nào trong tủ.")
 

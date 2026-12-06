@@ -101,6 +101,9 @@ def classify_pose(yaw, pitch, neutral_pitch):
     return None
 
 
+DETECT_MAX_WIDTH = 320
+
+
 class FaceCamera:
     def __init__(self, detector_path, recognizer_path):
         self.detector = cv2.FaceDetectorYN.create(str(detector_path), "", (320, 320), YUNET_SCORE_THRESHOLD)
@@ -114,8 +117,20 @@ class FaceCamera:
 
     def _inspect(self, frame, required_pose=None, neutral_pitch=None, relaxed=False):
         height, width = frame.shape[:2]
-        self.detector.setInputSize((width, height))
-        _, faces = self.detector.detect(frame)
+        if width > DETECT_MAX_WIDTH:
+            scale = DETECT_MAX_WIDTH / float(width)
+            det_w = DETECT_MAX_WIDTH
+            det_h = max(1, int(round(height * scale)))
+            det_frame = cv2.resize(frame, (det_w, det_h), interpolation=cv2.INTER_AREA)
+        else:
+            scale = 1.0
+            det_w, det_h = width, height
+            det_frame = frame
+        self.detector.setInputSize((det_w, det_h))
+        _, faces = self.detector.detect(det_frame)
+        if faces is not None and scale != 1.0:
+            faces = faces.copy()
+            faces[:, :14] = faces[:, :14] / scale
         if relaxed:
             if faces is None or len(faces) == 0:
                 return None, "No face detected"
@@ -202,7 +217,7 @@ class FaceCamera:
                     on_capture(frame)
                 print("Captured.", flush=True)
                 return pose, unit(np.mean(samples, axis=0)), pitch
-            time.sleep(0.12)
+            time.sleep(0.03)
         raise TimeoutError(f"No stable face captured within 20 seconds. Last status: {status}")
 
 

@@ -62,3 +62,7 @@ certs/
 
 # Project Report (local)
 report/
+
+# Superpowers plans/specs (local)
+docs/superpowers/
+.superpowers/

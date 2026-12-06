@@ -15,6 +15,7 @@ logger = logging.getLogger("edge.core.fsm")
 
 PIN_TIMEOUT_SEC = 20.0
 PICKUP_CLOSE_TIMEOUT_SEC = 15.0
+PICKUP_RETRY_TIMEOUT_SEC = 10.0
 IDLE_SCREEN = ("Smart Locker", "*In #OTP C:Lock")
 
 
@@ -77,25 +78,73 @@ class LockerStateMachine:
         self.indicators.display_message("Locked Out", f"Wait {self.keypad.get_remaining_lockout_seconds()}s")
         return False
 
-    def _release_to_recipient(self, locker_number: int) -> bool:
-        """Open the locker, wait for the recipient to press C (or timeout), then relock."""
+    def _release_to_recipient(self, locker_number: int, order_id: Optional[int] = None) -> bool:
+        """Open locker, wait for C (or timeout), verify parcel removal via HC-SR04, relock, and confirm."""
         self.keypad.reset_attempts()
+        if not self._baselines_synced:
+            self.sync_baselines_from_server()
         self.transition_to(SystemState.RETRIEVING)
         if not self.lock.unlock_door(locker_number):
             return self._fail("Open failed", f"Locker {locker_number}")
         self.indicators.success_sound()
         self.indicators.display_message(f"Locker {locker_number} Open", "Take & Press C")
-        self.keypad.wait_for_close_key(timeout=PICKUP_CLOSE_TIMEOUT_SEC, close_key=CLOSE_KEY)
+        closed = self.keypad.wait_for_close_key(timeout=PICKUP_CLOSE_TIMEOUT_SEC, close_key=CLOSE_KEY)
+        if not closed:
+            self.indicators.error_sound()
+            self.indicators.display_message("Pickup Timeout!", "Checking locker")
+            time.sleep(1.0)
+
+        self.transition_to(SystemState.CHECKING_OCCUPANCY)
+        self.indicators.display_message("Checking Locker", "Please wait...")
+        occupancy = self.ultrasonic.is_locker_occupied(locker_number)
+
+        if not occupancy.error and occupancy.occupied:
+            self.indicators.alarm_sound()
+            self.indicators.display_message("Parcel Inside!", "Take & Press C")
+            retry_closed = self.keypad.wait_for_close_key(timeout=PICKUP_RETRY_TIMEOUT_SEC, close_key=CLOSE_KEY)
+            if not retry_closed:
+                self.indicators.error_sound()
+                self.indicators.display_message("Pickup Timeout!", "Checking locker")
+                time.sleep(1.0)
+            self.indicators.display_message("Checking Locker", "Please wait...")
+            occupancy = self.ultrasonic.is_locker_occupied(locker_number)
+
         self.lock.lock_door(locker_number)
-        self.indicators.display_message(f"Locker {locker_number} Lock", "Thank you!")
-        self.ultrasonic.capture_reference_baseline(locker_number)
+        if occupancy.error or occupancy.occupied:
+            if order_id is not None:
+                self.api_client.confirm_pickup(
+                    order_id=order_id,
+                    locker_number=locker_number,
+                    parcel_taken=False,
+                    distance_cm=occupancy.distance_cm,
+                    empty_distance_cm=occupancy.baseline_cm,
+                )
+            if occupancy.error:
+                return self._fail("Sensor Error", occupancy.error)
+            return self._fail("Not Collected", "Parcel Remains", sound=self.indicators.alarm_sound)
+
+        if order_id is not None:
+            confirm = self.api_client.confirm_pickup(
+                order_id=order_id,
+                locker_number=locker_number,
+                parcel_taken=True,
+                distance_cm=occupancy.distance_cm,
+                empty_distance_cm=occupancy.baseline_cm,
+            )
+            if not confirm.success:
+                return self._fail("Confirm Error", "Pickup failed", delay=2.0)
+
+        self.indicators.success_sound()
+        self.indicators.display_message("Pickup Success!", "Thank you!")
         time.sleep(1.5)
         self.transition_to(SystemState.IDLE)
         return True
 
     def _handle_pickup_result(self, result: OtpVerificationResponse, fail_title: str) -> bool:
         if result.valid and result.locker_number is not None:
-            return self._release_to_recipient(result.locker_number)
+            return self._release_to_recipient(result.locker_number, result.order_id)
+        if result.message == "SERVER_TIMEOUT":
+            return self._fail("Server Timeout", "Check network")
         logger.info("Pickup rejected: %s", result.message)
         self.keypad.record_failed_attempt()
         return self._fail(fail_title, "Access Denied")
@@ -108,12 +157,16 @@ class LockerStateMachine:
         self.indicators.display_message("Courier Deposit", "Show barcode/QR")
         scan = self.scanner.scan_package_label()
         if not scan.tracking_number:
+            if scan.error_code == "TIMEOUT":
+                return self._fail("Scan Timeout", "Try again")
             return self._fail("Scan Failed", "No barcode found")
 
         self.transition_to(SystemState.VERIFYING)
         self.indicators.display_message("Verifying...", scan.tracking_number)
         auth = self.api_client.request_door_unlock(scan)
         if not auth.is_allowed:
+            if auth.reason == "SERVER_TIMEOUT":
+                return self._fail("Server Timeout", "Check network", delay=2.5)
             return self._fail("Rejected", auth.reason or "Not authorized", delay=2.5)
         locker = auth.locker_number
         if not self._baselines_synced:
@@ -125,7 +178,7 @@ class LockerStateMachine:
         self.indicators.display_message(f"Locker {locker} Open", "Put & Press C")
         self.lock.unlock_door(locker)
         if not self.lock.wait_for_door_closed(locker, keypad=self.keypad):
-            return self._fail("Close Door", "Door not closed", delay=1.0)
+            return self._fail("Deposit Timeout", "Door not closed", delay=2.0)
 
         self.transition_to(SystemState.CHECKING_OCCUPANCY)
         self.indicators.display_message("Checking Locker", "Please wait...")
@@ -165,10 +218,7 @@ class LockerStateMachine:
             timeout=PIN_TIMEOUT_SEC, mock_input=otp_input, initial_digits=initial_digit or ""
         )
         if not pin:
-            self.indicators.display_message("Timeout", "Returning to home")
-            time.sleep(1.5)
-            self.transition_to(SystemState.IDLE)
-            return False
+            return self._fail("OTP Timeout", "Returning home", delay=1.5)
 
         self.transition_to(SystemState.VERIFYING)
         self.indicators.display_message("Checking OTP...", pin)
@@ -183,6 +233,9 @@ class LockerStateMachine:
             from edge.core.face_pickup import verify_pickup
 
             result = verify_pickup(self.api_client, account_id, self.indicators)
+        except TimeoutError as exc:
+            logger.warning("Face pickup timed out: %s", exc)
+            return self._fail("Face ID Timeout", "Try again")
         except (ImportError, KeyError, RuntimeError, OSError, ValueError) as exc:
             logger.warning("Face pickup failed: %s", exc)
             result = OtpVerificationResponse(message=str(exc))

@@ -1,7 +1,6 @@
-"""FastAPI entry point: REST API under /api/v1, web dashboard pages, Telegram bot lifecycle."""
-import asyncio
+"""FastAPI entry point: REST API under /api/v1 and web dashboard pages."""
 import sys
-from contextlib import asynccontextmanager, suppress
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -15,9 +14,8 @@ from fastapi.staticfiles import StaticFiles
 
 from server.core.config import settings
 from server.db.init_db import init_database
-from server.routers import auth, edge, lockers, orders, ota, telegram
+from server.routers import auth, edge, lockers, orders, ota
 from server.services.ota_service import get_current_app_version
-from server.services.telegram.bot import start_telegram_polling_safe
 
 WEB_DIR = REPO_ROOT / "web"
 PAGES = {
@@ -36,15 +34,7 @@ PAGES = {
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     init_database()
-    stop_event = asyncio.Event()
-    bot_task = None
-    if settings.TELEGRAM_BOT_TOKEN and settings.ENABLE_TELEGRAM_BOT_POLLING:
-        bot_task = asyncio.create_task(start_telegram_polling_safe(stop_event))
     yield
-    if bot_task:
-        stop_event.set()
-        with suppress(Exception):
-            await asyncio.wait_for(bot_task, timeout=4.0)
 
 
 app = FastAPI(title=settings.PROJECT_NAME, version="1.0.0", lifespan=lifespan)
@@ -52,7 +42,7 @@ app.add_middleware(
     CORSMiddleware, allow_origins=["*"], allow_credentials=True, allow_methods=["*"], allow_headers=["*"]
 )
 
-for module in (auth, orders, edge, lockers, telegram, ota):
+for module in (auth, orders, edge, lockers, ota):
     app.include_router(module.router, prefix=settings.API_V1_STR)
 
 

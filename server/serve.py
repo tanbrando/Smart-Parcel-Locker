@@ -2,11 +2,11 @@
 Dual-listener launcher for the FastAPI app.
 
 Runs the same app on:
-  * HTTP  (default :8000) - used by the Edge controller, lifespan ON (DB init + Telegram polling)
+  * HTTP  (default :8000) - used by the Edge controller, lifespan ON (DB init)
   * HTTPS (default :8443) - optional, for phones/laptops opening the web portal over the LAN.
     Browsers only allow camera access (getUserMedia) in a secure context, so Face ID
     enrollment with a live preview needs HTTPS when not on localhost.
-    Lifespan is OFF here so Telegram polling / startup tasks never run twice.
+    Lifespan is OFF here so startup tasks never run twice.
 
 Usage:
   python -m server.serve --port 8000 --https-port 8443 \

@@ -20,7 +20,7 @@ def run(server: str) -> None:
         requests.post(
             f"{api}/orders/register-screenshot",
             files={"image": ("SPXVN048291048_screenshot.png", b"fake-screenshot", "image/png")},
-            data={"telegram_chat_id": 123456789},
+            data={"user_id": 1},
         ),
         201,
     )["data"]
@@ -44,11 +44,27 @@ def run(server: str) -> None:
     step("4. Recipient enters a wrong OTP", requests.post(f"{api}/pi/verify-otp", json={"otp_code": "000000"}), 401)
 
     pickup = step(
-        "5. Recipient enters the right OTP",
+        "5. Recipient enters the right OTP (authorizes door unlock)",
         requests.post(f"{api}/pi/verify-otp", json={"otp_code": dep["otp_generated"]}),
         200,
     )
     assert pickup["locker_number"] == locker
+
+    confirm = step(
+        f"6. HC-SR04 confirms locker #{locker} is empty (35 cm) -> confirm pickup",
+        requests.post(
+            f"{api}/pi/confirm-pickup",
+            json={
+                "order_id": pickup["order_id"],
+                "locker_number": locker,
+                "parcel_taken": True,
+                "distance_cm": 35.0,
+                "empty_distance_cm": 35.0,
+            },
+        ),
+        200,
+    )
+    assert confirm["success"] is True
     print("Flow completed.")
 
 

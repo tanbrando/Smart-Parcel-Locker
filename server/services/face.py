@@ -1,8 +1,10 @@
 """SFace embeddings for enrollment/pickup and single-frame YuNet pose checks for the web HUD."""
 import base64
 import binascii
+import hashlib
+import math
 import threading
-from typing import Optional
+from typing import Optional, Sequence
 
 from server.core.config import settings
 
@@ -19,6 +21,44 @@ POSE_LABELS_VI = {
 _camera_lock = threading.Lock()
 _cached_camera_key = None
 _cached_camera = None
+_cached_model_id_key = None
+_cached_model_id = None
+
+
+def get_expected_model_id() -> str:
+    """Return SHA-256 of the configured SFace ONNX model without loading OpenCV."""
+    global _cached_model_id_key, _cached_model_id
+    sface_path = settings.resolve_path(settings.FACE_SFACE)
+    key = str(sface_path)
+    with _camera_lock:
+        if _cached_model_id is not None and _cached_model_id_key == key:
+            return _cached_model_id
+        if not sface_path.is_file():
+            raise RuntimeError(
+                "Chưa có model Face ID (YuNet/SFace). Hãy chạy ./scripts/setup.sh trên Pi để tự động tải model."
+            )
+        digest = hashlib.sha256(sface_path.read_bytes()).hexdigest()
+        _cached_model_id = digest
+        _cached_model_id_key = key
+        return digest
+
+
+def validate_probe_embedding(embedding: Sequence[float], model_id: Optional[str]):
+    """Validate a 128-D SFace embedding pre-extracted by Edge (avoids double inference on Pi)."""
+    import numpy as np
+
+    expected = get_expected_model_id()
+    if not model_id or model_id != expected:
+        raise ValueError("Model Face ID trên tủ không khớp với Server.")
+    if not isinstance(embedding, Sequence) or len(embedding) != 128:
+        raise ValueError("Vector khuôn mặt không hợp lệ (cần đúng 128 chiều).")
+    if any(not isinstance(v, (int, float)) or not math.isfinite(float(v)) for v in embedding):
+        raise ValueError("Vector khuôn mặt chứa giá trị không hợp lệ.")
+    vec = np.asarray(embedding, dtype=np.float32).reshape(128)
+    norm = float(np.linalg.norm(vec))
+    if not math.isfinite(norm) or norm <= 0.0:
+        raise ValueError("Vector khuôn mặt không hợp lệ.")
+    return expected, vec / norm
 
 
 def _get_face_camera():
@@ -39,7 +79,7 @@ def _get_face_camera():
             cam = FaceCamera(yunet_path, sface_path)
         except (KeyError, OSError, cv2.error) as exc:
             raise RuntimeError(
-                "Chưa có model Face ID (YuNet/SFace). Hãy chạy ./setup.sh trên Pi để tự động tải model."
+                "Chưa có model Face ID (YuNet/SFace). Hãy chạy ./scripts/setup.sh trên Pi để tự động tải model."
             ) from exc
         _cached_camera = cam
         _cached_camera_key = key
