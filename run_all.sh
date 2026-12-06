@@ -18,8 +18,9 @@ usage() {
     cat <<'EOF'
 Cách dùng: ./run_all.sh [tùy chọn]
   (mặc định)          Server chạy nền + Edge chạy foreground (Ctrl+C dừng cả hai)
-  --server-only       Chỉ chạy Server             (= ./run_server.sh)
-  --edge-only         Chỉ chạy Edge               (= ./run_edge.sh)
+  --server-only       Chỉ chạy Server             (= ./scripts/run_server.sh)
+  --edge-only         Chỉ chạy Edge               (= ./scripts/run_edge.sh)
+  --test-hw           Chạy công cụ test phần cứng qua Keypad + LCD (+ --display để xem camera)
   --mock              Edge giả lập: MOCK_HARDWARE=true, CAMERA_MODE=test
   --display           Hiện cửa sổ camera qua X11 (MobaXterm)
   --server <url>      URL Server cho Edge (chỉ dùng với --edge-only)
@@ -34,6 +35,7 @@ while [ $# -gt 0 ]; do
     case "$1" in
         --server-only) MODE=server ;;
         --edge-only) MODE=edge ;;
+        --test-hw) MODE=test-hw ;;
         --mock) export MOCK_HARDWARE=true CAMERA_MODE=test ;;
         --display|--preview) DISPLAY_PREVIEW=true ;;
         --server) export SERVER_API_URL="$2"; shift ;;
@@ -48,7 +50,7 @@ while [ $# -gt 0 ]; do
 done
 
 cd "$ROOT"
-[ -f .venv/bin/activate ] || { echo "Chưa có .venv — hãy chạy ./setup.sh" >&2; exit 1; }
+[ -f .venv/bin/activate ] || { echo "Chưa có .venv — hãy chạy ./scripts/setup.sh" >&2; exit 1; }
 # shellcheck disable=SC1091
 source .venv/bin/activate
 export PYTHONPATH="$ROOT" PYTHONUNBUFFERED=1
@@ -125,7 +127,7 @@ setup_display() {
 run_edge() {
     setup_display
     python -c "from edge.config import FACE_DEVICE_KEY as k, FACE_YUNET_PATH as y, FACE_SFACE_PATH as s
-print('Face ID:', 'sẵn sàng' if k and y.exists() and s.exists() else 'thiếu model/FACE_DEVICE_KEY (chạy ./setup.sh)')"
+print('Face ID:', 'sẵn sàng' if k and y.exists() and s.exists() else 'thiếu model/FACE_DEVICE_KEY (chạy ./scripts/setup.sh)')"
     python -u edge/main.py
 }
 
@@ -138,6 +140,14 @@ case "$MODE" in
         ;;
     edge)
         run_edge
+        ;;
+    test-hw)
+        setup_display
+        if [ "${CAMERA_PREVIEW:-false}" = "true" ]; then
+            python -u scripts/test_hardware.py --preview
+        else
+            python -u scripts/test_hardware.py --no-preview
+        fi
         ;;
     full)
         server_command

@@ -35,7 +35,7 @@ def get_expected_model_id() -> str:
             return _cached_model_id
         if not sface_path.is_file():
             raise RuntimeError(
-                "Chưa có model Face ID (YuNet/SFace). Hãy chạy ./setup.sh trên Pi để tự động tải model."
+                "Chưa có model Face ID (YuNet/SFace). Hãy chạy ./scripts/setup.sh trên Pi để tự động tải model."
             )
         digest = hashlib.sha256(sface_path.read_bytes()).hexdigest()
         _cached_model_id = digest
@@ -79,7 +79,7 @@ def _get_face_camera():
             cam = FaceCamera(yunet_path, sface_path)
         except (KeyError, OSError, cv2.error) as exc:
             raise RuntimeError(
-                "Chưa có model Face ID (YuNet/SFace). Hãy chạy ./setup.sh trên Pi để tự động tải model."
+                "Chưa có model Face ID (YuNet/SFace). Hãy chạy ./scripts/setup.sh trên Pi để tự động tải model."
             ) from exc
         _cached_camera = cam
         _cached_camera_key = key

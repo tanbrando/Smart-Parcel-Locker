@@ -73,9 +73,9 @@ def _open_camera(stack: ExitStack):
 
 def verify_pickup(api: EdgeApiClient, user_id: Optional[int] = None, indicators=None) -> OtpVerificationResponse:
     if not FACE_DEVICE_KEY:
-        raise RuntimeError("FACE_DEVICE_KEY is not configured. Run ./setup.sh to generate keys.")
+        raise RuntimeError("FACE_DEVICE_KEY is not configured. Run ./scripts/setup.sh to generate keys.")
     if not FACE_YUNET_PATH.is_file() or not FACE_SFACE_PATH.is_file():
-        raise RuntimeError("Face ONNX models missing. Run ./setup.sh to download YuNet & SFace.")
+        raise RuntimeError("Face ONNX models missing. Run ./scripts/setup.sh to download YuNet & SFace.")
 
     model = _get_face_camera()
     preview = preview_requested() and can_show_gui()

@@ -49,7 +49,7 @@ Mỗi bản trong `releases/` trỏ (symlink) tới dữ liệu trong `shared/`,
 ## Cài đặt
 
 ```bash
-./setup.sh
+./scripts/setup.sh
 ./ota/install_systemd.sh           # tự gọi sudo khi cần; không chạy cả script bằng sudo
 journalctl -u smart-locker-ota -f
 ```
