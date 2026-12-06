@@ -157,12 +157,16 @@ class LockerStateMachine:
         self.indicators.display_message("Courier Deposit", "Show barcode/QR")
         scan = self.scanner.scan_package_label()
         if not scan.tracking_number:
+            if scan.error_code == "TIMEOUT":
+                return self._fail("Scan Timeout", "Try again")
             return self._fail("Scan Failed", "No barcode found")
 
         self.transition_to(SystemState.VERIFYING)
         self.indicators.display_message("Verifying...", scan.tracking_number)
         auth = self.api_client.request_door_unlock(scan)
         if not auth.is_allowed:
+            if auth.reason == "SERVER_TIMEOUT":
+                return self._fail("Server Timeout", "Check network", delay=2.5)
             return self._fail("Rejected", auth.reason or "Not authorized", delay=2.5)
         locker = auth.locker_number
         if not self._baselines_synced:
@@ -174,7 +178,7 @@ class LockerStateMachine:
         self.indicators.display_message(f"Locker {locker} Open", "Put & Press C")
         self.lock.unlock_door(locker)
         if not self.lock.wait_for_door_closed(locker, keypad=self.keypad):
-            return self._fail("Close Door", "Door not closed", delay=1.0)
+            return self._fail("Deposit Timeout", "Door not closed", delay=2.0)
 
         self.transition_to(SystemState.CHECKING_OCCUPANCY)
         self.indicators.display_message("Checking Locker", "Please wait...")
@@ -214,10 +218,7 @@ class LockerStateMachine:
             timeout=PIN_TIMEOUT_SEC, mock_input=otp_input, initial_digits=initial_digit or ""
         )
         if not pin:
-            self.indicators.display_message("Timeout", "Returning to home")
-            time.sleep(1.5)
-            self.transition_to(SystemState.IDLE)
-            return False
+            return self._fail("OTP Timeout", "Returning home", delay=1.5)
 
         self.transition_to(SystemState.VERIFYING)
         self.indicators.display_message("Checking OTP...", pin)
@@ -232,6 +233,9 @@ class LockerStateMachine:
             from edge.core.face_pickup import verify_pickup
 
             result = verify_pickup(self.api_client, account_id, self.indicators)
+        except TimeoutError as exc:
+            logger.warning("Face pickup timed out: %s", exc)
+            return self._fail("Face ID Timeout", "Try again")
         except (ImportError, KeyError, RuntimeError, OSError, ValueError) as exc:
             logger.warning("Face pickup failed: %s", exc)
             result = OtpVerificationResponse(message=str(exc))
