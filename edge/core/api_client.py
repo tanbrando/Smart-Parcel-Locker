@@ -15,6 +15,8 @@ from contracts.schemas import (
     OtpVerificationResponse,
     PackageVerificationRequest,
     PackageVerificationResponse,
+    PickupConfirmationRequest,
+    PickupConfirmationResponse,
     ScanResult,
 )
 from edge.config import API_TIMEOUT_SECONDS, SERVER_API_URL
@@ -166,4 +168,28 @@ class EdgeApiClient:
             lambda reason: OtpVerificationResponse(message=reason),
             headers={"X-Face-Device-Key": device_key},
             timeout=max(self.timeout, FACE_TIMEOUT_SECONDS),
+        )
+
+    def confirm_pickup(
+        self,
+        order_id: int,
+        locker_number: int,
+        parcel_taken: bool,
+        distance_cm: Optional[float] = None,
+        empty_distance_cm: Optional[float] = None,
+    ) -> PickupConfirmationResponse:
+        payload = PickupConfirmationRequest(
+            order_id=order_id,
+            locker_number=locker_number,
+            parcel_taken=parcel_taken,
+            distance_cm=distance_cm,
+            empty_distance_cm=empty_distance_cm,
+        )
+        return self._post(
+            "/confirm-pickup",
+            payload,
+            PickupConfirmationResponse,
+            lambda reason: PickupConfirmationResponse(
+                success=False, status=OrderStatus.STORED, parcel_taken=False, message=reason
+            ),
         )

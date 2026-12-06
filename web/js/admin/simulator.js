@@ -52,9 +52,30 @@
 
   async function simEdgeOtp() {
     const otp = $("simOtpCode").value.trim();
-    await postEdge("/pi/verify-otp", { otp_code: otp }, `[Keypad] POST /pi/verify-otp { otp_code: "${otp}" }`);
+    const res = await postEdge("/pi/verify-otp", { otp_code: otp }, `[Keypad] POST /pi/verify-otp { otp_code: "${otp}" }`);
+    if (res && res.ok && res.data.valid) {
+      if (res.data.order_id) $("simOrderId").value = res.data.order_id;
+      if (res.data.locker_number) $("simLockerNum").value = res.data.locker_number;
+    }
   }
 
-  Object.assign(window, { simEdgeVerify, simEdgeDeposit, simEdgeOtp });
+  async function simEdgeConfirmPickup(parcelTaken) {
+    const orderId = parseInt($("simOrderId").value, 10);
+    const lockerNum = parseInt($("simLockerNum").value, 10);
+    const distanceCm = parseFloat($("simPickupDistanceCm").value);
+    await postEdge(
+      "/pi/confirm-pickup",
+      {
+        order_id: orderId,
+        locker_number: lockerNum,
+        parcel_taken: parcelTaken,
+        distance_cm: distanceCm,
+        empty_distance_cm: 35.0,
+      },
+      `[HC-SR04 Pickup] POST /pi/confirm-pickup { order: ${orderId}, locker: ${lockerNum}, parcel_taken: ${parcelTaken}, distance_cm: ${distanceCm}cm }`
+    );
+  }
+
+  Object.assign(window, { simEdgeVerify, simEdgeDeposit, simEdgeOtp, simEdgeConfirmPickup });
   window.AdminShell.start("simulator", () => window.AdminShell.refreshData());
 })();

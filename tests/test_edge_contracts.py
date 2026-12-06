@@ -127,7 +127,10 @@ def test_package_verification_is_allowed():
 
 
 def test_edge_api_client_and_fsm_full_workflow():
+    from contracts.schemas import PickupConfirmationResponse
+
     mock_api = MagicMock(spec=EdgeApiClient)
+    mock_api.fetch_lockers.return_value = []
     mock_api.request_door_unlock.return_value = PackageVerificationResponse(
         action="UNLOCK_DOOR", locker_number=1, order_id=42
     )
@@ -136,6 +139,9 @@ def test_edge_api_client_and_fsm_full_workflow():
     )
     mock_api.verify_otp.return_value = OtpVerificationResponse(
         valid=True, locker_number=1, order_id=42, message="Authorized"
+    )
+    mock_api.confirm_pickup.return_value = PickupConfirmationResponse(
+        success=True, status=OrderStatus.COLLECTED, parcel_taken=True, distance_cm=35.0
     )
 
     fsm = LockerStateMachine(api_client=mock_api)
@@ -147,9 +153,12 @@ def test_edge_api_client_and_fsm_full_workflow():
         mock_api.request_door_unlock.assert_called_once()
         mock_api.confirm_deposit.assert_called_once()
 
+        # Simulate user removing the parcel before pressing C
+        fsm.ultrasonic.set_mock_distance(35.0, locker_id=1)
         assert fsm.handle_recipient_pickup(otp_input="654321") is True
         assert fsm.state == SystemState.IDLE
         mock_api.verify_otp.assert_called_once_with("654321")
+        mock_api.confirm_pickup.assert_called_once()
 
 
 def test_fsm_rejects_deposit_when_locker_empty():
@@ -212,3 +221,53 @@ def test_api_client_reuses_http_session_and_distinguishes_timeout():
         res = client.verify_otp("123456")
     assert res.valid is False
     assert res.message == "SERVER_TIMEOUT"
+
+
+def test_fsm_pickup_verifies_parcel_removed_via_ultrasonic():
+    from contracts.schemas import PickupConfirmationResponse
+
+    mock_api = MagicMock(spec=EdgeApiClient)
+    mock_api.fetch_lockers.return_value = []
+    mock_api.verify_otp.return_value = OtpVerificationResponse(
+        valid=True, locker_number=1, order_id=42, message="Authorized"
+    )
+    mock_api.confirm_pickup.return_value = PickupConfirmationResponse(
+        success=True, status=OrderStatus.COLLECTED, parcel_taken=True, distance_cm=35.0
+    )
+
+    fsm = LockerStateMachine(api_client=mock_api)
+    fsm.ultrasonic.set_baseline(1, 35.0)
+    fsm.ultrasonic.set_mock_distance(35.0, locker_id=1)  # Locker is now empty -> parcel taken!
+
+    with patch("time.sleep", return_value=None):
+        assert fsm.handle_recipient_pickup(otp_input="654321") is True
+
+    mock_api.confirm_pickup.assert_called_once_with(
+        order_id=42, locker_number=1, parcel_taken=True, distance_cm=35.0, empty_distance_cm=35.0
+    )
+
+
+def test_fsm_pickup_detects_parcel_still_inside_and_keeps_stored():
+    from contracts.schemas import PickupConfirmationResponse
+
+    mock_api = MagicMock(spec=EdgeApiClient)
+    mock_api.fetch_lockers.return_value = []
+    mock_api.verify_otp.return_value = OtpVerificationResponse(
+        valid=True, locker_number=1, order_id=42, message="Authorized"
+    )
+    mock_api.confirm_pickup.return_value = PickupConfirmationResponse(
+        success=False, status=OrderStatus.STORED, parcel_taken=False, distance_cm=15.0
+    )
+
+    fsm = LockerStateMachine(api_client=mock_api)
+    fsm.ultrasonic.set_baseline(1, 35.0)
+    fsm.ultrasonic.set_mock_distance(15.0, locker_id=1)  # Parcel still inside!
+
+    with patch("time.sleep", return_value=None):
+        assert fsm.handle_recipient_pickup(otp_input="654321") is False
+
+    mock_api.confirm_pickup.assert_called_once_with(
+        order_id=42, locker_number=1, parcel_taken=False, distance_cm=15.0, empty_distance_cm=35.0
+    )
+    # Must NOT overwrite the empty baseline with the parcel's 15.0 cm distance!
+    assert fsm.ultrasonic.baselines_cm[1] == 35.0

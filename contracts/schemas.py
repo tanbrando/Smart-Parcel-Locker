@@ -144,6 +144,22 @@ class OtpVerificationResponse(BaseModel):
     message: str = ""
 
 
+class PickupConfirmationRequest(BaseModel):
+    order_id: int
+    locker_number: int
+    parcel_taken: bool = True
+    distance_cm: Optional[float] = Field(None, description="HC-SR04 reading after pickup attempt")
+    empty_distance_cm: Optional[float] = Field(None, description="Empty locker baseline distance")
+
+
+class PickupConfirmationResponse(BaseModel):
+    success: bool
+    status: OrderStatus
+    parcel_taken: bool = True
+    distance_cm: Optional[float] = None
+    message: str = ""
+
+
 class FacePickupRequest(BaseModel):
     user_id: Optional[int] = Field(None, description="Claimed account; omit for 1:N matching")
     image: Optional[str] = Field(None, description="Single JPEG data URL from the locker camera")

@@ -13,6 +13,8 @@ from contracts.schemas import (
     OtpVerificationResponse,
     PackageVerificationRequest,
     PackageVerificationResponse,
+    PickupConfirmationRequest,
+    PickupConfirmationResponse,
 )
 from server.core.deps import require_face_device
 from server.db.session import get_db
@@ -68,3 +70,11 @@ def verify_face(payload: FacePickupRequest, db: Session = Depends(get_db)):
     except RuntimeError as exc:
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, str(exc)) from exc
     return parcel_service.verify_face(db, model_id, probes, payload.user_id)
+
+
+@router.post("/confirm-pickup", response_model=PickupConfirmationResponse)
+def confirm_pickup(req: PickupConfirmationRequest, db: Session = Depends(get_db)):
+    result = parcel_service.confirm_pickup(db, req)
+    if result is None:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Invalid order_id/locker_number or order not stored")
+    return result

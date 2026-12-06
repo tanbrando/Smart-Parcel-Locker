@@ -260,10 +260,18 @@ def test_otp_rate_limiting_and_pickup(db_session):
     # Reset limiter for pickup test
     otp_rate_limiter.reset()
 
-    # 5. Correct OTP -> Pickup successful
+    # 5. Correct OTP -> authorizes unlock, then confirm_pickup finalizes COLLECTED
+    from contracts.schemas import PickupConfirmationRequest
+
     res_success = edge.verify_otp(OtpVerificationRequest(otp_code="829104"), db=db_session)
     assert res_success.valid is True
     assert res_success.locker_number == 1
+
+    confirm = edge.confirm_pickup(
+        PickupConfirmationRequest(order_id=order.id, locker_number=1, parcel_taken=True, distance_cm=35.0),
+        db=db_session,
+    )
+    assert confirm.success is True
 
     db_session.refresh(order)
     assert order.status == OrderStatus.COLLECTED
@@ -380,10 +388,17 @@ def test_multi_parcel_same_user_same_locker_shared_otp(db_session):
     assert v3.action == "UNLOCK_DOOR"
     assert v3.locker_number == 2
 
-    # 4. User 1 enters shared OTP -> BOTH Order 1 and Order 2 become COLLECTED, Locker #1 becomes EMPTY
+    # 4. User 1 enters shared OTP + confirms pickup -> BOTH Order 1 and Order 2 become COLLECTED, Locker #1 becomes EMPTY
+    from contracts.schemas import PickupConfirmationRequest
+
     pickup = edge.verify_otp(OtpVerificationRequest(otp_code=first_otp), db=db_session)
     assert pickup.valid is True
     assert pickup.locker_number == 1
+    confirm = edge.confirm_pickup(
+        PickupConfirmationRequest(order_id=pickup.order_id, locker_number=1, parcel_taken=True, distance_cm=35.0),
+        db=db_session,
+    )
+    assert confirm.success is True
 
     db_session.refresh(o1)
     db_session.refresh(o2)
@@ -490,9 +505,15 @@ def test_face_auth_toggle_and_multi_angle_enrollment(db_session, monkeypatch):
     assert not edge.verify_face(pickup, db=db_session).valid
     assert db_session.query(Order).filter_by(tracking_number="FACE-PICKUP-001").one().status == OrderStatus.STORED
 
+    from contracts.schemas import PickupConfirmationRequest
+
     probes["down"] = template
     result = edge.verify_face(pickup, db=db_session)
     assert result.valid and result.locker_number == 1
+    assert edge.confirm_pickup(
+        PickupConfirmationRequest(order_id=result.order_id, locker_number=1, parcel_taken=True, distance_cm=35.0),
+        db=db_session,
+    ).success is True
     assert not edge.verify_face(pickup, db=db_session).valid
 
     # Single-look 1:N auto-identification (no user_id, only 1 image)
@@ -529,6 +550,10 @@ def test_face_auth_toggle_and_multi_angle_enrollment(db_session, monkeypatch):
     assert auto_res.valid is True
     assert auto_res.locker_number == 2
     assert "Second Face User" in auto_res.message
+    assert edge.confirm_pickup(
+        PickupConfirmationRequest(order_id=auto_res.order_id, locker_number=2, parcel_taken=True, distance_cm=35.0),
+        db=db_session,
+    ).success is True
 
     # Same user looks again when no STORED parcel remains -> rejected with friendly message
     empty_res = edge.verify_face(
@@ -606,9 +631,15 @@ def test_hcsr04_distance_deposit_and_4_lockers_schema(db_session, monkeypatch):
     assert info.empty_distance_cm == 35.0
     assert info.fill_percent == 60
 
-    # 3. Pickup resets locker distance back to empty baseline (35.0 cm)
+    # 3. Pickup + confirm_pickup resets locker distance back to empty baseline (35.0 cm)
+    from contracts.schemas import PickupConfirmationRequest
+
     pickup = edge.verify_otp(OtpVerificationRequest(otp_code=d_res.otp_generated), db=db_session)
     assert pickup.valid is True
+    assert edge.confirm_pickup(
+        PickupConfirmationRequest(order_id=pickup.order_id, locker_number=v_res.locker_number, parcel_taken=True, distance_cm=35.0),
+        db=db_session,
+    ).success is True
     db_session.refresh(locker_obj)
     assert locker_obj.status == LockerStatus.EMPTY
     assert locker_obj.current_distance_cm == 35.0
@@ -703,3 +734,67 @@ def test_verify_face_rejects_mismatched_model_id_or_bad_vector(db_session, monke
         db=db_session,
     )
     assert bad_nan.valid is False
+
+
+def test_verify_otp_does_not_mark_collected_until_confirm_pickup(db_session):
+    """2-phase pickup: verify-otp opens door only; confirm-pickup finalizes COLLECTED only when parcel_taken=True."""
+    from datetime import datetime, timedelta, timezone
+    from contracts.schemas import PickupConfirmationRequest
+
+    user = db_session.query(User).first()
+    locker = db_session.query(Locker).filter(Locker.locker_number == 1).first()
+    locker.status = LockerStatus.OCCUPIED
+    locker.current_distance_cm = 15.0
+    order = Order(
+        user_id=user.id,
+        tracking_number="PICKUP-2PHASE-01",
+        locker_id=locker.id,
+        otp_code="774411",
+        otp_expires_at=datetime.now(timezone.utc) + timedelta(hours=24),
+        status=OrderStatus.STORED,
+    )
+    db_session.add(order)
+    db_session.commit()
+
+    # Phase 1: verify OTP -> valid=True, but order stays STORED and OTP intact
+    v_res = edge.verify_otp(OtpVerificationRequest(otp_code="774411"), db=db_session)
+    assert v_res.valid is True
+    assert v_res.locker_number == 1
+    assert v_res.order_id == order.id
+
+    db_session.refresh(order)
+    db_session.refresh(locker)
+    assert order.status == OrderStatus.STORED
+    assert order.otp_code == "774411"
+    assert locker.status == LockerStatus.OCCUPIED
+
+    # Phase 2a: user did NOT take parcel -> stays STORED, OTP still works
+    not_taken = edge.confirm_pickup(
+        PickupConfirmationRequest(
+            order_id=order.id, locker_number=1, parcel_taken=False, distance_cm=15.5, empty_distance_cm=35.0
+        ),
+        db=db_session,
+    )
+    assert not_taken.success is False
+    assert not_taken.status == OrderStatus.STORED
+    assert not_taken.parcel_taken is False
+    db_session.refresh(order)
+    assert order.status == OrderStatus.STORED
+    assert order.otp_code == "774411"
+
+    # Phase 2b: user took parcel -> COLLECTED, OTP cleared, locker EMPTY
+    taken = edge.confirm_pickup(
+        PickupConfirmationRequest(
+            order_id=order.id, locker_number=1, parcel_taken=True, distance_cm=34.8, empty_distance_cm=35.0
+        ),
+        db=db_session,
+    )
+    assert taken.success is True
+    assert taken.status == OrderStatus.COLLECTED
+    assert taken.parcel_taken is True
+    db_session.refresh(order)
+    db_session.refresh(locker)
+    assert order.status == OrderStatus.COLLECTED
+    assert order.otp_code is None
+    assert locker.status == LockerStatus.EMPTY
+    assert locker.current_distance_cm == 35.0

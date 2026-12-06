@@ -46,11 +46,20 @@
             <button onclick="simEdgeDeposit()" class="action-pill-btn secondary sm" title="POST /pi/confirm-deposit"><span data-fa="play"></span> Đo &amp; Xác nhận</button>
           </div>
 
-          <div class="pipeline-stage">
-            <div class="sim-step-title"><span data-fa="vault"></span> 3. Nhập OTP</div>
+          <div class="pipeline-stage" style="margin-bottom:12px;">
+            <div class="sim-step-title"><span data-fa="vault"></span> 3. Nhập OTP (mở khóa)</div>
             <div class="input-row">
               <input type="text" id="simOtpCode" class="form-control" placeholder="OTP 6 số">
               <button onclick="simEdgeOtp()" class="icon-btn dark" title="POST /pi/verify-otp" aria-label="Xác thực OTP"><span data-fa="check"></span></button>
+            </div>
+          </div>
+
+          <div class="pipeline-stage">
+            <div class="sim-step-title"><span data-fa="box-open"></span> 4. Xác nhận đã lấy hàng (HC-SR04)</div>
+            <div class="input-row" style="margin-bottom:8px;">
+              <input type="number" step="0.5" id="simPickupDistanceCm" class="form-control" placeholder="Khoảng cách sau lấy (cm)" value="35" title="Khoảng cách HC-SR04 sau khi lấy hàng (35 cm = tủ trống)">
+              <button onclick="simEdgeConfirmPickup(true)" class="action-pill-btn secondary sm" title="POST /pi/confirm-pickup (parcel_taken=true)">Đã lấy</button>
+              <button onclick="simEdgeConfirmPickup(false)" class="action-pill-btn secondary sm" title="POST /pi/confirm-pickup (parcel_taken=false)">Còn hàng</button>
             </div>
           </div>
 
