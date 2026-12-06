@@ -6,13 +6,7 @@ Sơ đồ chân dưới đây khớp với [edge/config.py](../edge/config.py). 
 ## An toàn điện
 
 - Tắt nguồn Pi trước khi cắm hoặc rút dây GPIO.
-- **ECHO của HC-SR04 ra 5V, nhưng GPIO của Pi chỉ chịu 3.3V.** Mỗi dây ECHO phải đi qua cầu chia áp:
-  ```text
-  ECHO (5V) ──[1kΩ]──┬──> GPIO (≈3.3V)
-                     [2kΩ]
-                      │
-                     GND
-  ```
+- **HC-SR04 dùng nguồn 3.3V:** Cảm biến siêu âm HC-SR04 trong hệ thống hoạt động trực tiếp với nguồn **VCC = 3.3V** (từ chân 3.3V của Pi), nên tín hiệu `ECHO` ra mức logic 3.3V an toàn để **nối thẳng vào chân GPIO của Pi** mà không cần cầu chia áp. *(Lưu ý: chỉ cần cầu chia áp 1kΩ/2kΩ trên dây ECHO nếu thay bằng bản HC-SR04 cũ chỉ chạy 5V.)*
 - Servo dùng nguồn 4.8–6V. Khi chạy đủ 4 servo có tải, dùng nguồn ngoài 5V 2–3A và **nối chung GND** với Pi. Không nối +5V của nguồn ngoài vào chân 5V của Pi.
 - LCD 1602 I2C cấp VCC = 5V.
 
@@ -23,8 +17,7 @@ Sơ đồ chân dưới đây khớp với [edge/config.py](../edge/config.py). 
 | LCD 1602 (PCF8574, 0x27) | SDA / SCL | 2 / 3 | 3 / 5 | Bus I2C 1 |
 | Servo ngăn 1–4 | PWM | 17, 27, 22, 4 | 11, 13, 15, 7 | 50 Hz, 0° khóa, 90° mở |
 | HC-SR04 (cả 4) | TRIG chung | 5 | 29 | Đo lần lượt từng ngăn |
-| HC-SR04 ngăn 1–4 | ECHO | 6, 13, 19, 26 | 31, 33, 35, 37 | Qua cầu chia áp |
-| Reed switch ngăn 1–4 | → GND | 7, 8, 9, 11 | 26, 24, 21, 23 | Kéo lên nội; cửa đóng = mức LOW |
+| HC-SR04 ngăn 1–4 | ECHO | 6, 13, 19, 26 | 31, 33, 35, 37 | VCC = 3.3V, nối thẳng GPIO |
 | Buzzer | I/O | 10 | 19 | `BUZZER_ACTIVE_HIGH` |
 | Keypad hàng R1–R4 | Output | 18, 23, 24, 25 | 12, 16, 18, 22 | |
 | Keypad cột C1–C4 | Input (pull-down) | 12, 16, 20, 21 | 32, 36, 38, 40 | |
@@ -50,7 +43,6 @@ Cảm biến gắn trên trần ngăn, hướng xuống đáy. Trước mỗi l�
 
 Nếu chưa lắp đủ linh kiện, đặt các biến sau trong `edge/.env`:
 - `ENABLE_ULTRASONIC=false`: luôn coi là có hàng, khoảng cách 14 cm.
-- `ENABLE_DOOR_SWITCH=false`: luôn coi cửa đã đóng.
 - `ACTIVE_LOCKER_IDS=3,4`: chỉ dùng ngăn 3 và 4.
 
 ## Test từng linh kiện

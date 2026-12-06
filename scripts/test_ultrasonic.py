@@ -62,7 +62,7 @@ def run_calibration(sensor: UltrasonicSensor, locker_ids: List[int]):
         d = sensor.calibrate_empty_baseline(locker_id=lid, samples=20)
         raw = sensor.measure_distance_cm(locker_id=lid, samples=5)
         if raw is None:
-            print(f"  Ngăn #{lid} (TRIG={t_pin}, ECHO={e_pin}/Pin {ECHO_PHYSICAL_PINS[lid]}): ❌ TIMEOUT (kiểm tra dây/nguồn/chia áp)")
+            print(f"  Ngăn #{lid} (TRIG={t_pin}, ECHO={e_pin}/Pin {ECHO_PHYSICAL_PINS[lid]}): ❌ TIMEOUT (kiểm tra dây/nguồn 3.3V)")
         else:
             measured.append(d)
             print(f"  Ngăn #{lid} (TRIG={t_pin}, ECHO={e_pin}/Pin {ECHO_PHYSICAL_PINS[lid]}): ✅ Baseline = {d:.2f} cm")
