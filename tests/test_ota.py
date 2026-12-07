@@ -421,6 +421,38 @@ def test_agent_installs_requirements_only_when_changed():
         assert not (base / "releases" / "1.3.0").exists()
 
 
+def test_decoupled_agent_falls_back_to_secret_key_env(monkeypatch):
+    import builtins
+    import server.services.ota_service as ota_service
+
+    monkeypatch.delenv("OTA_SIGNING_KEY", raising=False)
+    monkeypatch.delenv("OTA_AGENT_KEY", raising=False)
+    monkeypatch.setenv("SECRET_KEY", "pi-env-file-secret-key")
+
+    real_import = builtins.__import__
+
+    def block_server_config(name, *args, **kwargs):
+        if name == "server.core.config":
+            raise ModuleNotFoundError("Simulated decoupled agent without server package")
+        return real_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", block_server_config)
+    assert ota_service.get_ota_signing_key() == "pi-env-file-secret-key"
+    assert ota_service.get_ota_agent_key() == "pi-env-file-secret-key"
+
+
+def test_report_status_does_not_retry_on_409_conflict(monkeypatch):
+    from unittest.mock import MagicMock
+    import ota.agent as agent_mod
+
+    with tempfile.TemporaryDirectory() as tmp:
+        agent = OTAAgent(server_url="http://127.0.0.1:8000", agent_key="k", signing_key="s", base_dir=Path(tmp))
+        mock_post = MagicMock(return_value=MagicMock(status_code=409))
+        monkeypatch.setattr(agent_mod.requests, "post", mock_post)
+        agent.report_status(99, "SUCCESS", 100, "already done")
+        assert mock_post.call_count == 1
+
+
 if __name__ == "__main__":
     tests = [
         test_zip_validation_and_zip_slip_rejection,

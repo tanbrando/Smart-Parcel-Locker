@@ -35,15 +35,7 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
-    @field_validator("FACE_DEVICE_KEY", mode="before")
-    @field_validator(
-        "TELEGRAM_BOT_TOKEN",
-        "TELEGRAM_DEFAULT_CHAT_ID",
-        "FACE_DEVICE_KEY",
-        "OTA_SIGNING_KEY",
-        "OTA_AGENT_KEY",
-        mode="before",
-    )
+    @field_validator("FACE_DEVICE_KEY", "OTA_SIGNING_KEY", "OTA_AGENT_KEY", mode="before")
     @classmethod
     def _blank_to_none(cls, value):
         return None if isinstance(value, str) and not value.strip() else value

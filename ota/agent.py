@@ -29,7 +29,7 @@ import requests
 # Prefer local ota_service.py (in /opt/smart-locker-ota) so agent is decoupled from `current/`
 SCRIPT_DIR = Path(__file__).resolve().parent
 REPO_ROOT = SCRIPT_DIR.parent
-for p in (str(SCRIPT_DIR), str(REPO_ROOT)):
+for p in (str(REPO_ROOT), str(SCRIPT_DIR)):
     if p not in sys.path:
         sys.path.insert(0, p)
 
@@ -138,6 +138,9 @@ class OTAAgent:
                 resp = requests.post(url, json=payload, headers=self._headers, timeout=5.0)
                 if resp.status_code == 200:
                     return
+                if 400 <= resp.status_code < 500:
+                    logger.warning("Non-retryable HTTP %d reporting status %s for job #%d", resp.status_code, status, job_id)
+                    return
             except requests.RequestException:
                 pass
             if attempt < max_attempts - 1:
@@ -214,16 +217,36 @@ class OTAAgent:
             else:
                 os.symlink(src, dst)
 
+    @staticmethod
+    def _has_system_opencv_face() -> bool:
+        try:
+            import cv2
+            return hasattr(cv2, "FaceDetectorYN") and hasattr(cv2, "FaceRecognizerSF")
+        except Exception:
+            return False
+
     def _install_requirements_file(self, req_path: Path) -> bool:
         if self._pip_install_fn is not None:
             return bool(self._pip_install_fn(req_path))
-        cmd = [sys.executable, "-m", "pip", "install", "-r", str(req_path)]
+        install_target = req_path
+        tmp_req: Optional[Path] = None
+        if self._has_system_opencv_face():
+            lines = req_path.read_text(encoding="utf-8").splitlines()
+            filtered = [ln for ln in lines if not ln.strip().lower().startswith("opencv-python-headless")]
+            if len(filtered) != len(lines):
+                tmp_req = req_path.with_suffix(".filtered.txt")
+                tmp_req.write_text("\n".join(filtered) + "\n", encoding="utf-8")
+                install_target = tmp_req
+        cmd = [sys.executable, "-m", "pip", "install", "--upgrade-strategy", "only-if-needed", "-r", str(install_target)]
         logger.info("Installing updated dependencies from %s...", req_path)
         try:
             res = subprocess.run(cmd, shell=False, capture_output=True, text=True, timeout=300)
         except (OSError, subprocess.TimeoutExpired) as exc:
             logger.error("pip install timed out/failed for %s: %s", req_path, exc)
             return False
+        finally:
+            if tmp_req is not None:
+                tmp_req.unlink(missing_ok=True)
         if res.returncode != 0:
             logger.error("pip install failed for %s: %s", req_path, res.stderr.strip()[-400:])
             return False
@@ -315,10 +338,11 @@ class OTAAgent:
         return candidate
 
     def _download_zip(self, download_path: str, version: str) -> Path:
-        if not SEMVER_RE.match(str(version or "").strip()):
+        clean = str(version or "").strip()
+        if not SEMVER_RE.match(clean):
             raise ValueError(f"Phiên bản tải xuống không hợp lệ: {version!r}")
         url = f"{self.server_url}{download_path}" if download_path.startswith("/") else download_path
-        dest = self.downloads_dir / f"release-v{version}.zip"
+        dest = self.downloads_dir / f"release-v{clean}.zip"
         with requests.get(url, headers=self._headers, stream=True, timeout=60.0) as resp:
             resp.raise_for_status()
             with dest.open("wb") as out:
@@ -547,7 +571,8 @@ class OTAAgent:
             if prev_dir and prev_dir.is_dir():
                 try:
                     self.switch_current_symlink(prev_dir)
-                    self._restart_services()
+                    if not self._restart_services():
+                        raise RuntimeError("Khởi động lại dịch vụ thất bại khi khôi phục rollback.")
                     try:
                         broken_dir = self._resolve_release_dir(target_version)
                         if broken_dir.exists() and broken_dir.resolve() != prev_dir.resolve():

@@ -45,7 +45,8 @@ def get_ota_signing_key() -> str:
             return settings.OTA_SIGNING_KEY
         return settings.SECRET_KEY
     except Exception:
-        return "smart-parcel-locker-ota-default-key"
+        secret_env = os.getenv("SECRET_KEY", "").strip()
+        return secret_env or "smart-parcel-locker-ota-default-key"
 
 
 def get_ota_agent_key() -> str:
