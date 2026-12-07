@@ -1,8 +1,4 @@
-"""SQLAlchemy ORM models.
-
-Weight columns (lockers.current_weight/max_weight, orders.actual_weight) are left over from the
-load-cell design. They are kept so existing SQLite files keep working, but nothing writes them now.
-"""
+"""SQLAlchemy ORM models."""
 import json
 from datetime import datetime, timezone
 from sqlalchemy import (
@@ -31,7 +27,6 @@ class User(Base):
     phone_last4 = Column(String(4), index=True, nullable=False)
     role = Column(String(20), default="USER", nullable=False)
     password_hash = Column(String(128), default="123456", nullable=False)
-    telegram_chat_id = Column(BigInteger, unique=True, nullable=True)
     face_auth_enabled = Column(Integer, default=0, nullable=False)
     face_registered = Column(Integer, default=0, nullable=False)
     face_data_json = Column(Text, nullable=True)
@@ -57,8 +52,6 @@ class Locker(Base):
 
     id = Column(Integer, primary_key=True, autoincrement=True)
     locker_number = Column(Integer, unique=True, index=True, nullable=False)
-    current_weight = Column(Integer, default=0, nullable=False)
-    max_weight = Column(Integer, default=5000, nullable=False)
     current_distance_cm = Column(Float, default=DEFAULT_EMPTY_DISTANCE_CM, nullable=True)
     empty_distance_cm = Column(Float, default=DEFAULT_EMPTY_DISTANCE_CM, nullable=False)
     status = Column(SAEnum(LockerStatus), default=LockerStatus.EMPTY, nullable=False)
@@ -81,7 +74,6 @@ class Order(Base):
     tracking_number = Column(String(50), unique=True, index=True, nullable=True)
     order_code = Column(String(50), nullable=True)
     expected_weight = Column(Integer, default=0, nullable=False)
-    actual_weight = Column(Integer, nullable=True)
     measured_distance_cm = Column(Float, nullable=True)
     otp_code = Column(String(6), index=True, nullable=True)
     otp_expires_at = Column(DateTime, nullable=True)

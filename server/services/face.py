@@ -1,12 +1,14 @@
 """SFace embeddings for enrollment/pickup and single-frame YuNet pose checks for the web HUD."""
 import base64
 import binascii
+import hashlib
+import math
 import threading
-from typing import Optional
+from typing import Optional, Sequence
 
 from server.core.config import settings
 
-FACE_MATCH_THRESHOLD = 0.45  # cosine similarity for pickup and same-person enrollment checks
+FACE_MATCH_THRESHOLD = 0.39  # cosine similarity for pickup and same-person enrollment checks (SFace default: 0.363)
 
 POSE_LABELS_VI = {
     "front": "Nhìn thẳng",
@@ -19,6 +21,44 @@ POSE_LABELS_VI = {
 _camera_lock = threading.Lock()
 _cached_camera_key = None
 _cached_camera = None
+_cached_model_id_key = None
+_cached_model_id = None
+
+
+def get_expected_model_id() -> str:
+    """Return SHA-256 of the configured SFace ONNX model without loading OpenCV."""
+    global _cached_model_id_key, _cached_model_id
+    sface_path = settings.resolve_path(settings.FACE_SFACE)
+    key = str(sface_path)
+    with _camera_lock:
+        if _cached_model_id is not None and _cached_model_id_key == key:
+            return _cached_model_id
+        if not sface_path.is_file():
+            raise RuntimeError(
+                "Chưa có model Face ID (YuNet/SFace). Hãy chạy ./scripts/setup.sh trên Pi để tự động tải model."
+            )
+        digest = hashlib.sha256(sface_path.read_bytes()).hexdigest()
+        _cached_model_id = digest
+        _cached_model_id_key = key
+        return digest
+
+
+def validate_probe_embedding(embedding: Sequence[float], model_id: Optional[str]):
+    """Validate a 128-D SFace embedding pre-extracted by Edge (avoids double inference on Pi)."""
+    import numpy as np
+
+    expected = get_expected_model_id()
+    if not model_id or model_id != expected:
+        raise ValueError("Model Face ID trên tủ không khớp với Server.")
+    if not isinstance(embedding, Sequence) or len(embedding) != 128:
+        raise ValueError("Vector khuôn mặt không hợp lệ (cần đúng 128 chiều).")
+    if any(not isinstance(v, (int, float)) or not math.isfinite(float(v)) for v in embedding):
+        raise ValueError("Vector khuôn mặt chứa giá trị không hợp lệ.")
+    vec = np.asarray(embedding, dtype=np.float32).reshape(128)
+    norm = float(np.linalg.norm(vec))
+    if not math.isfinite(norm) or norm <= 0.0:
+        raise ValueError("Vector khuôn mặt không hợp lệ.")
+    return expected, vec / norm
 
 
 def _get_face_camera():
@@ -39,7 +79,7 @@ def _get_face_camera():
             cam = FaceCamera(yunet_path, sface_path)
         except (KeyError, OSError, cv2.error) as exc:
             raise RuntimeError(
-                "Chưa có model Face ID (YuNet/SFace). Hãy chạy ./setup.sh trên Pi để tự động tải model."
+                "Chưa có model Face ID (YuNet/SFace). Hãy chạy ./scripts/setup.sh trên Pi để tự động tải model."
             ) from exc
         _cached_camera = cam
         _cached_camera_key = key
@@ -66,8 +106,12 @@ def _translate_reason_vi(reason: str, required_pose: str) -> str:
     """Translates FaceCamera._inspect English messages into actionable Vietnamese guidance."""
     if not reason:
         return f"Đã khớp góc {POSE_LABELS_VI.get(required_pose, required_pose)}!"
+    if "No face detected" in reason:
+        return "Không tìm thấy khuôn mặt trong khung hình"
     if "exactly one face" in reason:
         return "Đưa đúng 1 khuôn mặt vào giữa khung"
+    if "more directly" in reason:
+        return "Hãy nhìn thẳng về phía camera hơn một chút"
     if "Move a little closer" in reason:
         return "Đưa mặt lại gần camera hơn một chút"
     if "whole face in the frame" in reason:
@@ -159,7 +203,7 @@ def extract_probe_vector(image: str):
     frame = _decode_jpeg_data_url(image, "front")
     camera = _get_face_camera()
     with _camera_lock:
-        sample, reason = camera._inspect(frame, required_pose=None, neutral_pitch=None)
+        sample, reason = camera._inspect(frame, required_pose=None, neutral_pitch=None, relaxed=True)
     if sample is None:
         raise ValueError(_translate_reason_vi(reason, "front"))
     _, vector, _ = sample

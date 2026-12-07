@@ -93,16 +93,23 @@ class KeypadReader:
             return mock_input or initial_digits or MOCK_DEFAULT_PIN
 
         buffer: List[str] = [ch for ch in initial_digits if ch.isdigit()][:max_digits]
+        submitted = len(buffer) >= max_digits
         deadline = time.time() + timeout
         while len(buffer) < max_digits and time.time() < deadline and not self.is_locked_out():
             key = self.scan_single_key()
             if key == SUBMIT_KEY:
+                submitted = True
                 break
             if key == BACKSPACE_KEY and buffer:
                 buffer.pop()
             elif key and key.isdigit():
                 buffer.append(key)
+                if len(buffer) >= max_digits:
+                    submitted = True
+                    break
             time.sleep(0.05)
+        if not submitted:
+            return None
         return "".join(buffer) or None
 
     def wait_for_close_key(self, timeout: float = 15.0, close_key: str = "C") -> bool:

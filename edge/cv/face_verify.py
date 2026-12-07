@@ -26,6 +26,10 @@ PITCH_UP_MIN = 0.04
 PITCH_DOWN_MIN = 0.03
 PITCH_FRONT_MARGIN = 0.008
 PITCH_MAX = 0.30
+YUNET_SCORE_THRESHOLD = 0.70
+PICKUP_MIN_FACE_SIZE = 64
+PICKUP_BLUR_MIN = 20.0
+PICKUP_LIGHT_RANGE = (35, 220)
 
 
 def show_preview(frame, prompt, progress, status):
@@ -97,9 +101,12 @@ def classify_pose(yaw, pitch, neutral_pitch):
     return None
 
 
+DETECT_MAX_WIDTH = 320
+
+
 class FaceCamera:
     def __init__(self, detector_path, recognizer_path):
-        self.detector = cv2.FaceDetectorYN.create(str(detector_path), "", (320, 320), 0.80)
+        self.detector = cv2.FaceDetectorYN.create(str(detector_path), "", (320, 320), YUNET_SCORE_THRESHOLD)
         self.recognizer = cv2.FaceRecognizerSF.create(str(recognizer_path), "")
         with recognizer_path.open("rb") as model:
             self.model_id = hashlib.sha256(model.read()).hexdigest()
@@ -108,15 +115,33 @@ class FaceCamera:
         result, _ = self._inspect(frame)
         return result[:2] if result is not None else None
 
-    def _inspect(self, frame, required_pose=None, neutral_pitch=None):
+    def _inspect(self, frame, required_pose=None, neutral_pitch=None, relaxed=False):
         height, width = frame.shape[:2]
-        self.detector.setInputSize((width, height))
-        _, faces = self.detector.detect(frame)
-        if faces is None or len(faces) != 1:
-            return None, "Keep exactly one face in view"
-        face = faces[0]
+        if width > DETECT_MAX_WIDTH:
+            scale = DETECT_MAX_WIDTH / float(width)
+            det_w = DETECT_MAX_WIDTH
+            det_h = max(1, int(round(height * scale)))
+            det_frame = cv2.resize(frame, (det_w, det_h), interpolation=cv2.INTER_AREA)
+        else:
+            scale = 1.0
+            det_w, det_h = width, height
+            det_frame = frame
+        self.detector.setInputSize((det_w, det_h))
+        _, faces = self.detector.detect(det_frame)
+        if faces is not None and scale != 1.0:
+            faces = faces.copy()
+            faces[:, :14] = faces[:, :14] / scale
+        if relaxed:
+            if faces is None or len(faces) == 0:
+                return None, "No face detected"
+            face = max(faces, key=lambda item: float(item[2]) * float(item[3]))
+        else:
+            if faces is None or len(faces) != 1:
+                return None, "Keep exactly one face in view"
+            face = faces[0]
         x, y, box_width, box_height = face[:4]
-        if min(box_width, box_height) < 100:
+        min_face_size = PICKUP_MIN_FACE_SIZE if relaxed else 100
+        if min(box_width, box_height) < min_face_size:
             return None, "Move a little closer"
         if x < 0 or y < 0 or x + box_width > width or y + box_height > height:
             return None, "Keep your whole face in the frame"
@@ -141,14 +166,17 @@ class FaceCamera:
             return None, f"Detected pose: {pose or 'between poses'}"
         aligned = self.recognizer.alignCrop(frame, face)
         gray = cv2.cvtColor(aligned, cv2.COLOR_BGR2GRAY)
-        if not 50 <= gray.mean() <= 205:
+        light_min, light_max = PICKUP_LIGHT_RANGE if relaxed else (50, 205)
+        if not light_min <= gray.mean() <= light_max:
             return None, "Adjust the lighting on your face"
-        if cv2.Laplacian(gray, cv2.CV_64F).var() < 45:
+        blur_min = PICKUP_BLUR_MIN if relaxed else 45
+        if cv2.Laplacian(gray, cv2.CV_64F).var() < blur_min:
             return None, "Image blurred: hold still"
         return (pose, unit(self.recognizer.feature(aligned)), pitch), ""
 
     def capture(self, camera, required_pose=None, anchor=None, preview=False,
-                neutral_pitch=None, frame_count=3, on_capture=None):
+                neutral_pitch=None, frame_count=3, on_capture=None,
+                relaxed=False, on_status=None):
         prompt = POSE_PROMPTS[required_pose] if required_pose else "Show one face in good light"
         print(prompt + " and hold still.", flush=True)
         deadline = time.monotonic() + 20
@@ -165,7 +193,7 @@ class FaceCamera:
                 status = "Waiting for a camera frame"
                 result = None
             else:
-                result, status = self._inspect(frame, required_pose, neutral_pitch)
+                result, status = self._inspect(frame, required_pose, neutral_pitch, relaxed=relaxed)
             if result is not None and anchor is not None and float(anchor @ result[1]) < ANCHOR_SCORE:
                 result = None
                 status = "Face match is weak: turn a little less"
@@ -180,6 +208,8 @@ class FaceCamera:
                 previous_pose = pose
                 samples.append(vector)
                 status = f"Hold still: {pose} accepted ({len(samples)}/{frame_count})"
+            if on_status is not None and status:
+                on_status(status)
             if preview and ok:
                 show_preview(frame, prompt, progress, status)
             if len(samples) == frame_count:
@@ -187,7 +217,7 @@ class FaceCamera:
                     on_capture(frame)
                 print("Captured.", flush=True)
                 return pose, unit(np.mean(samples, axis=0)), pitch
-            time.sleep(0.12)
+            time.sleep(0.03)
         raise TimeoutError(f"No stable face captured within 20 seconds. Last status: {status}")
 
 

@@ -127,7 +127,10 @@ def test_package_verification_is_allowed():
 
 
 def test_edge_api_client_and_fsm_full_workflow():
+    from contracts.schemas import PickupConfirmationResponse
+
     mock_api = MagicMock(spec=EdgeApiClient)
+    mock_api.fetch_lockers.return_value = []
     mock_api.request_door_unlock.return_value = PackageVerificationResponse(
         action="UNLOCK_DOOR", locker_number=1, order_id=42
     )
@@ -137,10 +140,12 @@ def test_edge_api_client_and_fsm_full_workflow():
     mock_api.verify_otp.return_value = OtpVerificationResponse(
         valid=True, locker_number=1, order_id=42, message="Authorized"
     )
+    mock_api.confirm_pickup.return_value = PickupConfirmationResponse(
+        success=True, status=OrderStatus.COLLECTED, parcel_taken=True, distance_cm=35.0
+    )
 
     fsm = LockerStateMachine(api_client=mock_api)
     fsm.ultrasonic.set_mock_distance(18.0, locker_id=1)
-    fsm.lock.set_mock_door_closed(True, locker_id=1)
 
     with patch("time.sleep", return_value=None):
         assert fsm.handle_courier_deposit() is True
@@ -148,9 +153,12 @@ def test_edge_api_client_and_fsm_full_workflow():
         mock_api.request_door_unlock.assert_called_once()
         mock_api.confirm_deposit.assert_called_once()
 
+        # Simulate user removing the parcel before pressing C
+        fsm.ultrasonic.set_mock_distance(35.0, locker_id=1)
         assert fsm.handle_recipient_pickup(otp_input="654321") is True
         assert fsm.state == SystemState.IDLE
         mock_api.verify_otp.assert_called_once_with("654321")
+        mock_api.confirm_pickup.assert_called_once()
 
 
 def test_fsm_rejects_deposit_when_locker_empty():
@@ -160,7 +168,6 @@ def test_fsm_rejects_deposit_when_locker_empty():
     )
     fsm = LockerStateMachine(api_client=mock_api)
     fsm.ultrasonic.set_mock_distance(35.0, locker_id=3)
-    fsm.lock.set_mock_door_closed(True, locker_id=3)
 
     with patch("time.sleep", return_value=None):
         assert fsm.handle_courier_deposit() is False
@@ -202,3 +209,147 @@ def test_camera_preview_flag_and_headless_fallback():
 
     with patch.object(gui.cv2, "currentUIFramework", return_value="", create=True):
         assert gui.can_show_gui() is False
+
+
+def test_api_client_reuses_http_session_and_distinguishes_timeout():
+    import requests
+
+    client = EdgeApiClient(base_url="http://localhost:8000")
+    assert hasattr(client, "session") and isinstance(client.session, requests.Session)
+
+    with patch.object(client.session, "post", side_effect=requests.Timeout("timed out")):
+        res = client.verify_otp("123456")
+    assert res.valid is False
+    assert res.message == "SERVER_TIMEOUT"
+
+
+def test_fsm_pickup_verifies_parcel_removed_via_ultrasonic():
+    from contracts.schemas import PickupConfirmationResponse
+
+    mock_api = MagicMock(spec=EdgeApiClient)
+    mock_api.fetch_lockers.return_value = []
+    mock_api.verify_otp.return_value = OtpVerificationResponse(
+        valid=True, locker_number=1, order_id=42, message="Authorized"
+    )
+    mock_api.confirm_pickup.return_value = PickupConfirmationResponse(
+        success=True, status=OrderStatus.COLLECTED, parcel_taken=True, distance_cm=35.0
+    )
+
+    fsm = LockerStateMachine(api_client=mock_api)
+    fsm.ultrasonic.set_baseline(1, 35.0)
+    fsm.ultrasonic.set_mock_distance(35.0, locker_id=1)  # Locker is now empty -> parcel taken!
+
+    with patch("time.sleep", return_value=None):
+        assert fsm.handle_recipient_pickup(otp_input="654321") is True
+
+    mock_api.confirm_pickup.assert_called_once_with(
+        order_id=42, locker_number=1, parcel_taken=True, distance_cm=35.0, empty_distance_cm=35.0
+    )
+
+
+def test_fsm_pickup_detects_parcel_still_inside_and_keeps_stored():
+    from contracts.schemas import PickupConfirmationResponse
+
+    mock_api = MagicMock(spec=EdgeApiClient)
+    mock_api.fetch_lockers.return_value = []
+    mock_api.verify_otp.return_value = OtpVerificationResponse(
+        valid=True, locker_number=1, order_id=42, message="Authorized"
+    )
+    mock_api.confirm_pickup.return_value = PickupConfirmationResponse(
+        success=False, status=OrderStatus.STORED, parcel_taken=False, distance_cm=15.0
+    )
+
+    fsm = LockerStateMachine(api_client=mock_api)
+    fsm.ultrasonic.set_baseline(1, 35.0)
+    fsm.ultrasonic.set_mock_distance(15.0, locker_id=1)  # Parcel still inside!
+
+    with patch("time.sleep", return_value=None):
+        assert fsm.handle_recipient_pickup(otp_input="654321") is False
+
+    mock_api.confirm_pickup.assert_called_once_with(
+        order_id=42, locker_number=1, parcel_taken=False, distance_cm=15.0, empty_distance_cm=35.0
+    )
+    # Must NOT overwrite the empty baseline with the parcel's 15.0 cm distance!
+    assert fsm.ultrasonic.baselines_cm[1] == 35.0
+
+
+def test_keypad_pin_input_returns_none_on_partial_timeout():
+    """Partial PIN digits followed by timeout must return None so FSM shows Timeout instead of Invalid OTP."""
+    keypad = KeypadReader(mock_mode=True)
+    keypad.mock_mode = False
+    keys = iter(["1", "2"])
+
+    with patch.object(keypad, "scan_single_key", side_effect=lambda: next(keys, None)):
+        pin = keypad.get_pin_input(timeout=0.08, max_digits=6)
+    assert pin is None
+
+
+def test_fsm_displays_timeout_on_lcd_for_all_flows():
+    from contracts.schemas import PickupConfirmationResponse
+
+    displayed = []
+    indicators = IndicatorController(mock_mode=True)
+    orig_display = indicators.display_message
+
+    def record_display(l1, l2=""):
+        displayed.append((l1, l2))
+        orig_display(l1, l2)
+
+    indicators.display_message = record_display
+
+    # 1. Scan timeout
+    mock_api = MagicMock(spec=EdgeApiClient)
+    mock_scanner = MagicMock(spec=PackageScanner)
+    mock_scanner.scan_package_label.return_value = ScanResult(error_code="TIMEOUT")
+    fsm = LockerStateMachine(scanner=mock_scanner, indicators=indicators, api_client=mock_api)
+    with patch("time.sleep", return_value=None):
+        assert fsm.handle_courier_deposit() is False
+    assert any("Scan Timeout" in l1 for l1, _ in displayed)
+
+    # 2. Deposit close-door timeout
+    displayed.clear()
+    mock_scanner.scan_package_label.return_value = ScanResult(tracking_number="SPX123")
+    mock_api.fetch_lockers.return_value = []
+    mock_api.request_door_unlock.return_value = PackageVerificationResponse(
+        action="UNLOCK_DOOR", locker_number=1, order_id=10
+    )
+    with patch.object(fsm.lock, "wait_for_door_closed", return_value=False), patch("time.sleep", return_value=None):
+        assert fsm.handle_courier_deposit() is False
+    assert any("Deposit Timeout" in l1 for l1, _ in displayed)
+
+    # 3. OTP input timeout
+    displayed.clear()
+    with patch.object(fsm.keypad, "get_pin_input", return_value=None), patch("time.sleep", return_value=None):
+        assert fsm.handle_recipient_pickup() is False
+    assert any("OTP Timeout" in l1 for l1, _ in displayed)
+
+    # 4. Pickup close-key timeout
+    displayed.clear()
+    mock_api.verify_otp.return_value = OtpVerificationResponse(valid=True, locker_number=1, order_id=10)
+    mock_api.confirm_pickup.return_value = PickupConfirmationResponse(
+        success=True, status=OrderStatus.COLLECTED, parcel_taken=True, distance_cm=35.0
+    )
+    fsm.ultrasonic.set_baseline(1, 35.0)
+    fsm.ultrasonic.set_mock_distance(35.0, locker_id=1)
+    with patch.object(fsm.keypad, "wait_for_close_key", return_value=False), patch("time.sleep", return_value=None):
+        assert fsm.handle_recipient_pickup(otp_input="123456") is True
+    assert any("Pickup Timeout!" in l1 for l1, _ in displayed)
+
+    # 5. Face ID timeout (must NOT increment failed_attempts)
+    displayed.clear()
+    fsm.keypad.reset_attempts()
+    with patch("edge.core.face_pickup.verify_pickup", side_effect=TimeoutError("No stable face")), patch(
+        "time.sleep", return_value=None
+    ):
+        assert fsm.handle_face_pickup() is False
+    assert any("Face ID Timeout" in l1 for l1, _ in displayed)
+    assert fsm.keypad.failed_attempts == 0
+
+    # 6. Server timeout on OTP (must NOT increment failed_attempts)
+    displayed.clear()
+    fsm.keypad.reset_attempts()
+    mock_api.verify_otp.return_value = OtpVerificationResponse(valid=False, message="SERVER_TIMEOUT")
+    with patch("time.sleep", return_value=None):
+        assert fsm.handle_recipient_pickup(otp_input="123456") is False
+    assert any("Server Timeout" in l1 for l1, _ in displayed)
+    assert fsm.keypad.failed_attempts == 0

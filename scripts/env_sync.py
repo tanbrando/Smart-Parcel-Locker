@@ -1,6 +1,6 @@
 """Create server/.env and edge/.env from the examples and share generated secrets between them.
 
-    python scripts/env_sync.py        # used by setup.sh; safe to re-run
+    python scripts/env_sync.py        # used by scripts/setup.sh; safe to re-run
 """
 import secrets
 from pathlib import Path

@@ -39,7 +39,6 @@ def init_test_db(session):
         phone_last4="3456",
         role="USER",
         password_hash=hash_password("123456"),
-        telegram_chat_id=123456789,
     )
     u2 = User(
         id=2,
@@ -48,7 +47,6 @@ def init_test_db(session):
         phone_last4="4321",
         role="USER",
         password_hash=hash_password("123456"),
-        telegram_chat_id=987654321,
     )
     admin = User(
         id=3,
@@ -57,7 +55,6 @@ def init_test_db(session):
         phone_last4="0000",
         role="ADMIN",
         password_hash=hash_password("admin123"),
-        telegram_chat_id=None,
     )
     session.add_all([u1, u2, admin])
 
@@ -79,14 +76,6 @@ def setup_db():
     yield
 
 
-@pytest.fixture(autouse=True)
-def mute_telegram(monkeypatch):
-    sent = []
-    monkeypatch.setattr(parcel_service.notifier, "send_message", lambda *a, **k: sent.append(a) or True)
-    monkeypatch.setattr(parcel_service.notifier, "send_photo", lambda *a, **k: sent.append(a) or True)
-    return sent
-
-
 @pytest.fixture
 def db_session():
     db = TestingSessionLocal()
@@ -105,7 +94,7 @@ def test_health_endpoint():
 def test_seed_data_initialization(db_session):
     users = db_session.query(User).all()
     assert len(users) >= 2
-    tan_user = db_session.query(User).filter(User.telegram_chat_id == 123456789).first()
+    tan_user = db_session.query(User).filter(User.id == 1).first()
     assert tan_user is not None
     assert tan_user.full_name == "Nguyễn Minh Tấn"
     assert tan_user.phone_last4 == "3456"
@@ -117,7 +106,7 @@ def test_seed_data_initialization(db_session):
         assert l.empty_distance_cm == 35.0
 
 
-def test_register_screenshot_with_telegram_id(db_session):
+def test_register_screenshot_with_user_id(db_session):
     import io
     from fastapi import UploadFile
 
@@ -128,7 +117,7 @@ def test_register_screenshot_with_telegram_id(db_session):
 
     res = orders.register_order_from_screenshot(
         image=upload_file,
-        telegram_chat_id=123456789,
+        user_id=1,
         expected_weight=520,
         db=db_session,
     )
@@ -143,13 +132,13 @@ def test_register_screenshot_with_telegram_id(db_session):
     # Verify database state
     saved_order = db_session.query(Order).filter(Order.id == data.order_id).first()
     assert saved_order is not None
-    assert saved_order.user.telegram_chat_id == 123456789
+    assert saved_order.user_id == 1
     assert saved_order.expected_weight == 520
     assert saved_order.status == OrderStatus.REGISTERED
 
 
 def test_verify_package_tracking_and_phone_fallback(db_session):
-    user = db_session.query(User).filter(User.telegram_chat_id == 123456789).first()
+    user = db_session.query(User).filter(User.id == 1).first()
     order = Order(
         user_id=user.id,
         tracking_number="SPXVN048291048",
@@ -271,10 +260,18 @@ def test_otp_rate_limiting_and_pickup(db_session):
     # Reset limiter for pickup test
     otp_rate_limiter.reset()
 
-    # 5. Correct OTP -> Pickup successful
+    # 5. Correct OTP -> authorizes unlock, then confirm_pickup finalizes COLLECTED
+    from contracts.schemas import PickupConfirmationRequest
+
     res_success = edge.verify_otp(OtpVerificationRequest(otp_code="829104"), db=db_session)
     assert res_success.valid is True
     assert res_success.locker_number == 1
+
+    confirm = edge.confirm_pickup(
+        PickupConfirmationRequest(order_id=order.id, locker_number=1, parcel_taken=True, distance_cm=35.0),
+        db=db_session,
+    )
+    assert confirm.success is True
 
     db_session.refresh(order)
     assert order.status == OrderStatus.COLLECTED
@@ -300,13 +297,18 @@ def test_create_user_endpoint(db_session):
     payload = UserCreateRequest(
         full_name="Do Van A",
         phone="0933112233",
-        telegram_chat_id=998877,
     )
     user = orders.create_user(payload=payload, db=db_session, session=None)
     assert user.full_name == "Do Van A"
     assert user.phone == "0933112233"
     assert user.phone_last4 == "2233"
-    assert user.telegram_chat_id == 998877
+
+
+def test_telegram_routes_removed():
+    from server.main import app
+
+    route_paths = [getattr(r, "path", "") for r in app.routes]
+    assert not any("telegram" in p for p in route_paths)
 
 
 def test_lockers_maintenance_and_logs(db_session):
@@ -386,10 +388,17 @@ def test_multi_parcel_same_user_same_locker_shared_otp(db_session):
     assert v3.action == "UNLOCK_DOOR"
     assert v3.locker_number == 2
 
-    # 4. User 1 enters shared OTP -> BOTH Order 1 and Order 2 become COLLECTED, Locker #1 becomes EMPTY
+    # 4. User 1 enters shared OTP + confirms pickup -> BOTH Order 1 and Order 2 become COLLECTED, Locker #1 becomes EMPTY
+    from contracts.schemas import PickupConfirmationRequest
+
     pickup = edge.verify_otp(OtpVerificationRequest(otp_code=first_otp), db=db_session)
     assert pickup.valid is True
     assert pickup.locker_number == 1
+    confirm = edge.confirm_pickup(
+        PickupConfirmationRequest(order_id=pickup.order_id, locker_number=1, parcel_taken=True, distance_cm=35.0),
+        db=db_session,
+    )
+    assert confirm.success is True
 
     db_session.refresh(o1)
     db_session.refresh(o2)
@@ -496,9 +505,15 @@ def test_face_auth_toggle_and_multi_angle_enrollment(db_session, monkeypatch):
     assert not edge.verify_face(pickup, db=db_session).valid
     assert db_session.query(Order).filter_by(tracking_number="FACE-PICKUP-001").one().status == OrderStatus.STORED
 
+    from contracts.schemas import PickupConfirmationRequest
+
     probes["down"] = template
     result = edge.verify_face(pickup, db=db_session)
     assert result.valid and result.locker_number == 1
+    assert edge.confirm_pickup(
+        PickupConfirmationRequest(order_id=result.order_id, locker_number=1, parcel_taken=True, distance_cm=35.0),
+        db=db_session,
+    ).success is True
     assert not edge.verify_face(pickup, db=db_session).valid
 
     # Single-look 1:N auto-identification (no user_id, only 1 image)
@@ -535,6 +550,10 @@ def test_face_auth_toggle_and_multi_angle_enrollment(db_session, monkeypatch):
     assert auto_res.valid is True
     assert auto_res.locker_number == 2
     assert "Second Face User" in auto_res.message
+    assert edge.confirm_pickup(
+        PickupConfirmationRequest(order_id=auto_res.order_id, locker_number=2, parcel_taken=True, distance_cm=35.0),
+        db=db_session,
+    ).success is True
 
     # Same user looks again when no STORED parcel remains -> rejected with friendly message
     empty_res = edge.verify_face(
@@ -612,9 +631,15 @@ def test_hcsr04_distance_deposit_and_4_lockers_schema(db_session, monkeypatch):
     assert info.empty_distance_cm == 35.0
     assert info.fill_percent == 60
 
-    # 3. Pickup resets locker distance back to empty baseline (35.0 cm)
+    # 3. Pickup + confirm_pickup resets locker distance back to empty baseline (35.0 cm)
+    from contracts.schemas import PickupConfirmationRequest
+
     pickup = edge.verify_otp(OtpVerificationRequest(otp_code=d_res.otp_generated), db=db_session)
     assert pickup.valid is True
+    assert edge.confirm_pickup(
+        PickupConfirmationRequest(order_id=pickup.order_id, locker_number=v_res.locker_number, parcel_taken=True, distance_cm=35.0),
+        db=db_session,
+    ).success is True
     db_session.refresh(locker_obj)
     assert locker_obj.status == LockerStatus.EMPTY
     assert locker_obj.current_distance_cm == 35.0
@@ -645,3 +670,131 @@ def test_face_check_angle_endpoint(monkeypatch):
     assert res.neutral_pitch == 0.42
     assert res.nose_x == 198.5
     assert "Nhìn thẳng" in res.message
+
+
+def test_verify_face_accepts_preextracted_embedding(db_session, monkeypatch):
+    """Edge sends 128-D SFace embedding directly so Server skips YuNet/SFace re-inference."""
+    import numpy as np
+    from contracts.schemas import FacePickupRequest
+    from server.services import face as face_service
+
+    vec = np.eye(128, dtype=np.float32)[3]
+    user = User(
+        full_name="Fast Face User",
+        phone="0911999888",
+        phone_last4="9888",
+        password_hash="hash",
+        face_registered=1,
+        face_auth_enabled=1,
+        face_data_json='{"front": {"model_id": "model-sha", "embedding": ' + str(vec.tolist()) + '}}',
+    )
+    db_session.add(user)
+    db_session.commit()
+    db_session.refresh(user)
+    db_session.add(Order(user_id=user.id, locker_id=1, tracking_number="FAST-FACE-01", status=OrderStatus.STORED))
+    db_session.commit()
+
+    monkeypatch.setattr(face_service, "get_expected_model_id", lambda: "model-sha")
+    monkeypatch.setattr(
+        edge,
+        "extract_probe_vector",
+        lambda *a, **k: (_ for _ in ()).throw(AssertionError("Should not re-run image inference")),
+    )
+
+    res = edge.verify_face(
+        FacePickupRequest(embedding=vec.tolist(), model_id="model-sha"),
+        db=db_session,
+    )
+    assert res.valid is True
+    assert res.locker_number == 1
+    assert "Fast Face User" in res.message
+
+
+def test_verify_face_rejects_mismatched_model_id_or_bad_vector(db_session, monkeypatch):
+    import numpy as np
+    from contracts.schemas import FacePickupRequest
+    from server.services import face as face_service
+
+    monkeypatch.setattr(face_service, "get_expected_model_id", lambda: "model-sha")
+
+    bad_model = edge.verify_face(
+        FacePickupRequest(embedding=np.eye(128, dtype=np.float32)[0].tolist(), model_id="wrong-sha"),
+        db=db_session,
+    )
+    assert bad_model.valid is False
+
+    bad_len = edge.verify_face(
+        FacePickupRequest(embedding=[0.1, 0.2, 0.3], model_id="model-sha"),
+        db=db_session,
+    )
+    assert bad_len.valid is False
+
+    bad_nan = edge.verify_face(
+        FacePickupRequest(embedding=[float("nan")] * 128, model_id="model-sha"),
+        db=db_session,
+    )
+    assert bad_nan.valid is False
+
+
+def test_verify_otp_does_not_mark_collected_until_confirm_pickup(db_session):
+    """2-phase pickup: verify-otp opens door only; confirm-pickup finalizes COLLECTED only when parcel_taken=True."""
+    from datetime import datetime, timedelta, timezone
+    from contracts.schemas import PickupConfirmationRequest
+
+    user = db_session.query(User).first()
+    locker = db_session.query(Locker).filter(Locker.locker_number == 1).first()
+    locker.status = LockerStatus.OCCUPIED
+    locker.current_distance_cm = 15.0
+    order = Order(
+        user_id=user.id,
+        tracking_number="PICKUP-2PHASE-01",
+        locker_id=locker.id,
+        otp_code="774411",
+        otp_expires_at=datetime.now(timezone.utc) + timedelta(hours=24),
+        status=OrderStatus.STORED,
+    )
+    db_session.add(order)
+    db_session.commit()
+
+    # Phase 1: verify OTP -> valid=True, but order stays STORED and OTP intact
+    v_res = edge.verify_otp(OtpVerificationRequest(otp_code="774411"), db=db_session)
+    assert v_res.valid is True
+    assert v_res.locker_number == 1
+    assert v_res.order_id == order.id
+
+    db_session.refresh(order)
+    db_session.refresh(locker)
+    assert order.status == OrderStatus.STORED
+    assert order.otp_code == "774411"
+    assert locker.status == LockerStatus.OCCUPIED
+
+    # Phase 2a: user did NOT take parcel -> stays STORED, OTP still works
+    not_taken = edge.confirm_pickup(
+        PickupConfirmationRequest(
+            order_id=order.id, locker_number=1, parcel_taken=False, distance_cm=15.5, empty_distance_cm=35.0
+        ),
+        db=db_session,
+    )
+    assert not_taken.success is False
+    assert not_taken.status == OrderStatus.STORED
+    assert not_taken.parcel_taken is False
+    db_session.refresh(order)
+    assert order.status == OrderStatus.STORED
+    assert order.otp_code == "774411"
+
+    # Phase 2b: user took parcel -> COLLECTED, OTP cleared, locker EMPTY
+    taken = edge.confirm_pickup(
+        PickupConfirmationRequest(
+            order_id=order.id, locker_number=1, parcel_taken=True, distance_cm=34.8, empty_distance_cm=35.0
+        ),
+        db=db_session,
+    )
+    assert taken.success is True
+    assert taken.status == OrderStatus.COLLECTED
+    assert taken.parcel_taken is True
+    db_session.refresh(order)
+    db_session.refresh(locker)
+    assert order.status == OrderStatus.COLLECTED
+    assert order.otp_code is None
+    assert locker.status == LockerStatus.EMPTY
+    assert locker.current_distance_cm == 35.0

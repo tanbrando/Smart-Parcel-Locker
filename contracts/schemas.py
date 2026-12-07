@@ -62,7 +62,6 @@ class LockState(str, Enum):
 class LockDecision(str, Enum):
     LOCKED = "LOCKED"
     EMPTY_NOT_LOCKED = "EMPTY_NOT_LOCKED"
-    DOOR_OPEN = "DOOR_OPEN"
 
 
 # ---------------------------------------------------------------- Edge-internal results
@@ -145,10 +144,28 @@ class OtpVerificationResponse(BaseModel):
     message: str = ""
 
 
+class PickupConfirmationRequest(BaseModel):
+    order_id: int
+    locker_number: int
+    parcel_taken: bool = True
+    distance_cm: Optional[float] = Field(None, description="HC-SR04 reading after pickup attempt")
+    empty_distance_cm: Optional[float] = Field(None, description="Empty locker baseline distance")
+
+
+class PickupConfirmationResponse(BaseModel):
+    success: bool
+    status: OrderStatus
+    parcel_taken: bool = True
+    distance_cm: Optional[float] = None
+    message: str = ""
+
+
 class FacePickupRequest(BaseModel):
     user_id: Optional[int] = Field(None, description="Claimed account; omit for 1:N matching")
     image: Optional[str] = Field(None, description="Single JPEG data URL from the locker camera")
     angles: Optional[Dict[str, str]] = Field(None, description="Pose -> JPEG data URL (multi-angle probe)")
+    embedding: Optional[List[float]] = Field(None, description="Pre-extracted 128-D SFace unit vector from Edge")
+    model_id: Optional[str] = Field(None, description="SHA-256 of SFace ONNX model used by Edge")
 
 
 # ---------------------------------------------------------------- Users & auth
@@ -156,7 +173,6 @@ class FacePickupRequest(BaseModel):
 class UserCreateRequest(BaseModel):
     full_name: str
     phone: str
-    telegram_chat_id: Optional[int] = None
     password: Optional[str] = "123456"
     role: UserRole = UserRole.USER
 
@@ -167,7 +183,6 @@ class UserResponse(BaseModel):
     phone: str
     phone_last4: str
     role: UserRole = UserRole.USER
-    telegram_chat_id: Optional[int] = None
     face_auth_enabled: bool = False
     face_registered: bool = False
     face_angles_enrolled: List[str] = Field(default_factory=list)

@@ -31,8 +31,8 @@ ADDED_COLUMNS = {
 }
 
 DEMO_USERS = [
-    dict(id=1, full_name="Nguyễn Minh Tấn", phone="0912343456", telegram_chat_id=123456789),
-    dict(id=2, full_name="Trần Thị Hoa", phone="0987654321", telegram_chat_id=987654321),
+    dict(id=1, full_name="Nguyễn Minh Tấn", phone="0912343456"),
+    dict(id=2, full_name="Trần Thị Hoa", phone="0987654321"),
 ]
 DEFAULT_ADMIN = dict(full_name="Quản Trị Viên Trạm", phone="0900000000", password="admin123")
 DEFAULT_PASSWORD = "123456"

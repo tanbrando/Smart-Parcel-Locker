@@ -59,5 +59,12 @@ yarn-error.log*
 htmlcov/
 
 certs/
+
+# Project Report (local)
+report/
+
+# Superpowers plans/specs (local)
+docs/superpowers/
+.superpowers/
 ota_storage/
 tmp_ota_test/
