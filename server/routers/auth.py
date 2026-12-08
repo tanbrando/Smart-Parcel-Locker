@@ -21,7 +21,7 @@ from server.core.deps import ensure_self, read_session
 from server.core.security import create_session_token, verify_password
 from server.db.models import AccessLog, User
 from server.db.session import get_db
-from server.services.face import FACE_MATCH_THRESHOLD, extract_templates, inspect_single_angle
+from server.services.face import FACE_ENROLL_SAME_PERSON_THRESHOLD, extract_templates, inspect_single_angle
 
 router = APIRouter(prefix="/auth", tags=["Authentication & Face ID"])
 
@@ -138,7 +138,7 @@ def enroll_face_multi_angle(
         )
 
     model_id, templates = _face_errors_to_http(extract_templates, angles)
-    if any(float(templates["front"] @ vector) < FACE_MATCH_THRESHOLD for vector in templates.values()):
+    if any(float(templates["front"] @ vector) < FACE_ENROLL_SAME_PERSON_THRESHOLD for vector in templates.values()):
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Các ảnh đăng ký phải thuộc cùng một người.")
 
     user.face_data_json = json.dumps(
