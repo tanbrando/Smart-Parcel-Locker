@@ -42,10 +42,14 @@ def parse_args() -> argparse.Namespace:
 
 
 async def serve(args: argparse.Namespace) -> None:
+    from server.db.init_db import init_database
     from server.main import app
 
+    # Initialize DB before starting either HTTP or HTTPS listener to avoid startup races.
+    init_database()
+
     servers = [
-        _ManagedServer(uvicorn.Config(app, host=args.host, port=args.port, lifespan="on")),
+        _ManagedServer(uvicorn.Config(app, host=args.host, port=args.port, lifespan="off")),
     ]
     if args.ssl_certfile and args.ssl_keyfile:
         servers.append(

@@ -2,18 +2,21 @@
 Security, OTP Engine and Rate Limiter Module.
 Generates cryptographically random numeric OTPs and enforces rate limiting on verification attempts.
 """
+import os
 import time
 import hmac
 import hashlib
 import secrets
 import string
 import logging
+import threading
 from datetime import datetime, timedelta, timezone
 from typing import Tuple, Optional
 
 from server.core.config import settings
 
 logger = logging.getLogger("server.core.security")
+SESSION_TTL_SECONDS = int(os.getenv("SESSION_TTL_SECONDS", str(7 * 24 * 3600)))
 
 
 def hash_password(password: str) -> str:
@@ -59,6 +62,9 @@ def parse_session_token(token: str) -> Optional[Tuple[int, str]]:
         ).hexdigest()[:24]
         if not hmac.compare_digest(sig, expected_sig):
             return None
+        issued_ts = int(issued_at)
+        if SESSION_TTL_SECONDS > 0 and (time.time() - issued_ts) > SESSION_TTL_SECONDS:
+            return None
         return int(user_id_str), role
     except Exception:
         return None
@@ -95,38 +101,44 @@ class OtpRateLimiter:
         self.lockout_seconds = lockout_seconds
         self.failed_attempts = 0
         self.locked_until = 0.0
+        self._lock = threading.Lock()
 
     def is_locked(self) -> bool:
         """Returns True if the system is currently locked out."""
-        if self.locked_until and time.time() < self.locked_until:
-            return True
-        if self.locked_until and time.time() >= self.locked_until:
-            # Lockout expired, reset
-            self.reset()
-        return False
+        with self._lock:
+            now = time.time()
+            if self.locked_until and now < self.locked_until:
+                return True
+            if self.locked_until and now >= self.locked_until:
+                self.failed_attempts = 0
+                self.locked_until = 0.0
+            return False
 
     def record_failure(self) -> Tuple[int, bool]:
         """
         Records a failed attempt.
         Returns: (remaining_attempts, is_locked)
         """
-        self.failed_attempts += 1
-        remaining = max(0, self.max_attempts - self.failed_attempts)
-        if self.failed_attempts >= self.max_attempts:
-            self.locked_until = time.time() + self.lockout_seconds
-            logger.warning("🚨 OTP verification locked out for %d seconds!", self.lockout_seconds)
-            return 0, True
-        return remaining, False
+        with self._lock:
+            self.failed_attempts += 1
+            remaining = max(0, self.max_attempts - self.failed_attempts)
+            if self.failed_attempts >= self.max_attempts:
+                self.locked_until = time.time() + self.lockout_seconds
+                logger.warning("🚨 OTP verification locked out for %d seconds!", self.lockout_seconds)
+                return 0, True
+            return remaining, False
 
     def get_remaining_attempts(self) -> int:
         if self.is_locked():
             return 0
-        return max(0, self.max_attempts - self.failed_attempts)
+        with self._lock:
+            return max(0, self.max_attempts - self.failed_attempts)
 
     def reset(self):
         """Resets failed attempts after a valid OTP verification."""
-        self.failed_attempts = 0
-        self.locked_until = 0.0
+        with self._lock:
+            self.failed_attempts = 0
+            self.locked_until = 0.0
 
 
 # Global singleton instance for the edge locker OTP station

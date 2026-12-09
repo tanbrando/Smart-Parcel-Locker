@@ -143,9 +143,12 @@ class LockerStateMachine:
     def _handle_pickup_result(self, result: OtpVerificationResponse, fail_title: str) -> bool:
         if result.valid and result.locker_number is not None:
             return self._release_to_recipient(result.locker_number, result.order_id)
-        if result.message == "SERVER_TIMEOUT":
+        if result.message in ("SERVER_TIMEOUT", "NETWORK_ERROR"):
             return self._fail("Server Timeout", "Check network")
         logger.info("Pickup rejected: %s", result.message)
+        if result.is_locked:
+            self.keypad.record_failed_attempt()
+            return self._fail("Locked Out", "Try again later")
         self.keypad.record_failed_attempt()
         return self._fail(fail_title, "Access Denied")
 
@@ -174,9 +177,10 @@ class LockerStateMachine:
 
         reference_cm = self.ultrasonic.capture_reference_baseline(locker)
         self.transition_to(SystemState.UNLOCKED_DEPOSIT)
+        if not self.lock.unlock_door(locker):
+            return self._fail("Open failed", f"Locker {locker}")
         self.indicators.success_sound()
         self.indicators.display_message(f"Locker {locker} Open", "Put & Press C")
-        self.lock.unlock_door(locker)
         if not self.lock.wait_for_door_closed(locker, keypad=self.keypad):
             return self._fail("Deposit Timeout", "Door not closed", delay=2.0)
 
@@ -190,15 +194,20 @@ class LockerStateMachine:
                 return self._fail("Sensor Error", occupancy.error)
             return self._fail("Deposit Error", "No parcel found", sound=self.indicators.alarm_sound)
 
+        if auth.order_id is None:
+            self.lock.unlock_door(locker)
+            return self._fail("Confirm Error", "Missing order ID", delay=2.5)
         self.lock.lock_door(locker)
         self.transition_to(SystemState.DEPOSIT_CONFIRMED)
         confirm = self.api_client.confirm_deposit(
-            order_id=auth.order_id or 0,
+            order_id=auth.order_id,
             locker_number=locker,
             distance_cm=occupancy.distance_cm,
             empty_distance_cm=occupancy.baseline_cm,
         )
         if not confirm.success:
+            # Fail-safe: never trap a parcel inside without an OTP on the server.
+            self.lock.unlock_door(locker)
             return self._fail("Confirm Error", "Deposit failed", delay=2.5)
 
         self.indicators.success_sound()
@@ -213,9 +222,12 @@ class LockerStateMachine:
             return self._show_locked_out()
 
         self.transition_to(SystemState.KEYPAD_INPUT)
-        self.indicators.display_message("Enter 6-digit OTP", "Press # to enter")
+        self.indicators.display_message("Enter 6-dig OTP", "Press # to enter")
         pin = self.keypad.get_pin_input(
-            timeout=PIN_TIMEOUT_SEC, mock_input=otp_input, initial_digits=initial_digit or ""
+            timeout=PIN_TIMEOUT_SEC,
+            mock_input=otp_input,
+            initial_digits=initial_digit or "",
+            on_change=lambda cur: self.indicators.display_message("Enter 6-dig OTP", f"PIN: {cur:<6} (#)"),
         )
         if not pin:
             return self._fail("OTP Timeout", "Returning home", delay=1.5)
@@ -236,17 +248,15 @@ class LockerStateMachine:
         except TimeoutError as exc:
             logger.warning("Face pickup timed out: %s", exc)
             return self._fail("Face ID Timeout", "Try again")
-        except (ImportError, KeyError, RuntimeError, OSError, ValueError) as exc:
-            logger.warning("Face pickup failed: %s", exc)
-            result = OtpVerificationResponse(message=str(exc))
+        except Exception as exc:
+            logger.warning("Face pickup hardware/setup error: %s", exc)
+            return self._fail("Face ID Error", str(exc) or "Try again")
         return self._handle_pickup_result(result, "Face ID failed")
 
     def handle_manual_close(self) -> bool:
         """Key C on the idle screen: lock every locker left open."""
         closed = self.lock.lock_all_open_doors()
         if closed:
-            for locker in closed:
-                self.ultrasonic.capture_reference_baseline(locker)
             self.indicators.success_sound()
             self.indicators.display_message("Locker Closed", f"Locked: {','.join(map(str, closed))}")
         else:

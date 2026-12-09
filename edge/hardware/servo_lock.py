@@ -67,8 +67,8 @@ class ServoLockController:
         if self.mock_mode:
             return True
 
-        deadline = time.time() + max(0.1, timeout_seconds)
-        while time.time() < deadline:
+        deadline = time.monotonic() + max(0.1, timeout_seconds)
+        while time.monotonic() < deadline:
             if keypad is not None and keypad.scan_single_key() == CLOSE_KEY:
                 return True
             time.sleep(poll_interval)
@@ -99,8 +99,8 @@ class ServoLockController:
         pwm.ChangeDutyCycle(0)
 
     def _set_state(self, locker_id: int, state: LockState) -> bool:
-        if locker_id not in self.servo_pins:
-            logger.error("Invalid locker_id %d (available: %s)", locker_id, list(self.servo_pins))
+        if locker_id not in self.active_lockers or locker_id not in self.servo_pins:
+            logger.error("Invalid/inactive locker_id %d (active: %s)", locker_id, self.active_lockers)
             return False
         angle = SERVO_UNLOCKED_ANGLE if state == LockState.UNLOCKED else SERVO_LOCKED_ANGLE
         logger.info("%s locker %d (servo -> %.0f deg)", state.value, locker_id, angle)

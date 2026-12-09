@@ -20,7 +20,13 @@ def _env_bool(name: str, default: bool) -> bool:
 
 
 def _env_float(name: str, default: float) -> float:
-    return float(os.getenv(name, str(default)))
+    raw = os.getenv(name, "").strip()
+    return float(raw) if raw else default
+
+
+def _env_int(name: str, default: int) -> int:
+    raw = os.getenv(name, "").strip()
+    return int(raw) if raw else default
 
 
 def _env_path(name: str, default: Path) -> Path:
@@ -44,7 +50,7 @@ MOCK_HARDWARE: bool = _env_bool("MOCK_HARDWARE", not _ON_PI)
 
 # --- Camera
 CAMERA_MODE: str = os.getenv("CAMERA_MODE", "test" if MOCK_HARDWARE else "raspberry").lower()
-CAMERA_INDEX: int = int(os.getenv("CAMERA_INDEX", "0"))
+CAMERA_INDEX: int = _env_int("CAMERA_INDEX", 0)
 USE_CSI_CAMERA: bool = _env_bool("USE_CSI_CAMERA", True)
 CAMERA_PREVIEW: bool = _env_bool("CAMERA_PREVIEW", False)
 CAMERA_FRAME_WIDTH: int = 1280
@@ -76,7 +82,7 @@ SERVO_PWM_FREQUENCY: int = 50
 SERVO_LOCKED_ANGLE: float = 0.0
 SERVO_UNLOCKED_ANGLE: float = 90.0
 SERVO_STEP_DEG: float = _env_float("SERVO_STEP_DEG", 4.0)
-SERVO_STEP_DELAY_SEC: float = _env_float("SERVO_STEP_DELAY_SEC", 0.015)
+SERVO_STEP_DELAY_SEC: float = _env_float("SERVO_STEP_DELAY_SEC", 0.02)
 
 # --- HC-SR04 ultrasonic: VCC=3.3V (ECHO 3.3V direct to GPIO), shared TRIG, one ECHO per locker
 ENABLE_ULTRASONIC: bool = _env_bool("ENABLE_ULTRASONIC", True)

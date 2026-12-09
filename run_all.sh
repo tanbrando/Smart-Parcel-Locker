@@ -133,15 +133,29 @@ print('Face ID:', 'sẵn sàng' if k and y.exists() and s.exists() else 'thiếu
 
 # ------------------------------------------------------------------ main
 
+check_systemd_conflict() {
+    command -v systemctl >/dev/null 2>&1 || return 0
+    for svc in "$@"; do
+        if systemctl is-active --quiet "$svc" 2>/dev/null; then
+            echo "Service $svc đang chạy nền qua systemd. Hãy tắt trước:" >&2
+            echo "  sudo systemctl stop smart-locker-server smart-locker-edge smart-locker-ota" >&2
+            exit 1
+        fi
+    done
+}
+
 case "$MODE" in
     server)
+        check_systemd_conflict smart-locker-server.service
         server_command
         exec "${SERVER_CMD[@]}"
         ;;
     edge)
+        check_systemd_conflict smart-locker-edge.service
         run_edge
         ;;
     test-hw)
+        check_systemd_conflict smart-locker-edge.service
         setup_display
         if [ "${CAMERA_PREVIEW:-false}" = "true" ]; then
             python -u scripts/test_hardware.py --preview
@@ -150,6 +164,7 @@ case "$MODE" in
         fi
         ;;
     full)
+        check_systemd_conflict smart-locker-server.service smart-locker-edge.service
         server_command
         mkdir -p "$(dirname "$LOG_FILE")"
         "${SERVER_CMD[@]}" >"$LOG_FILE" 2>&1 &

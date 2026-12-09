@@ -86,7 +86,7 @@ window.PortalFaceIdTab = (() => {
       if (isComplete()) {
         promptEl.innerHTML = `${icon("circle-check")} Đủ 5 góc — Bấm Lưu`;
       } else if (lastServerHint && mediaStream) {
-        promptEl.innerHTML = `${icon(angle.faIcon)} ${lastServerHint}`;
+        promptEl.innerHTML = `${icon(angle.faIcon)} ${window.SmartUI.escapeHtml(lastServerHint)}`;
       } else {
         promptEl.innerHTML = `${icon(angle.faIcon)} ${angle.label}`;
       }
@@ -288,7 +288,7 @@ window.PortalFaceIdTab = (() => {
     } catch (err) {
       if (err && err.status === 503 && !modelMissingWarned) {
         modelMissingWarned = true;
-        toast(err.message || "Chưa có model YuNet/SFace trên Server (chạy ./setup.sh).", "error", 6000);
+        toast(err.message || "Chưa có model YuNet/SFace trên Server (chạy ./scripts/setup.sh).", "error", 6000);
       }
     } finally {
       poseCheckInFlight = false;

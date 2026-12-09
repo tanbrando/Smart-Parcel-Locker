@@ -12,6 +12,11 @@ SHARED_FILES=(server/.env edge/.env parcel_locker.db)   # dữ liệu giữ nguy
 SHARED_DIRS=(ota_storage certs edge/models)
 
 echo "Cài OTA cho user $APP_USER, phiên bản $VERSION"
+command -v rsync >/dev/null 2>&1 || { echo "Thiếu 'rsync'. Hãy cài: sudo apt install -y rsync" >&2; exit 1; }
+if [ ! -d "$SRC/.venv" ] && [ ! -e "$BASE/.venv" ]; then
+    echo "Không tìm thấy .venv tại $SRC/.venv. Hãy chạy ./scripts/setup.sh trước." >&2
+    exit 1
+fi
 sudo mkdir -p "$RELEASE" "$BASE/downloads" "$BASE/shared/server" "$BASE/shared/edge" "$AGENT_DIR"
 sudo chown -R "$APP_USER:$APP_USER" "$BASE" "$AGENT_DIR"
 

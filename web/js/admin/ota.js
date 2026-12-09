@@ -63,9 +63,11 @@
     tbody.innerHTML = releases
       .map((r) => {
         const version = escapeHtml(r.version);
-        const runningBadge = r.version === currentVersion
+        const isCurrent = r.version === currentVersion;
+        const runningBadge = isCurrent
           ? '<span class="ota-status-badge ota-status-SUCCESS">Đang chạy</span>'
           : "";
+        const disabledAttr = isCurrent ? "disabled" : "";
         return `
           <tr>
             <td><b>v${version}</b> ${runningBadge}</td>
@@ -74,8 +76,8 @@
             <td>${escapeHtml(r.changelog || "-")}</td>
             <td>${formatDateTime(r.created_at)}</td>
             <td style="display:flex; gap:6px; flex-wrap:wrap;">
-              <button class="ota-btn ota-btn-primary" data-ota-action="update" data-release-id="${r.id}" data-version="${version}">Update</button>
-              <button class="ota-btn ota-btn-warning" data-ota-action="rollback" data-version="${version}">Rollback</button>
+              <button class="ota-btn ota-btn-primary" data-ota-action="update" data-release-id="${r.id}" data-version="${version}" ${disabledAttr}>Update</button>
+              <button class="ota-btn ota-btn-warning" data-ota-action="rollback" data-version="${version}" ${disabledAttr}>Rollback</button>
               <button class="ota-btn ota-btn-danger" data-ota-action="delete" data-release-id="${r.id}" data-version="${version}">Xóa</button>
             </td>
           </tr>`;
@@ -208,6 +210,7 @@
   window.AdminShell.start("ota", () => {
     $("otaUploadForm").addEventListener("submit", handleUpload);
     document.querySelector("#otaReleasesTable tbody").addEventListener("click", handleReleaseAction);
+    window.AdminShell.refreshData();
     refreshOtaPage();
   });
 })();

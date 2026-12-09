@@ -43,16 +43,24 @@ class KeypadReader:
     # ------------------------------------------------------------ lockout
 
     def is_locked_out(self) -> bool:
-        return self.lockout_until > time.time()
+        now = time.monotonic()
+        if self.lockout_until > now:
+            return True
+        if self.lockout_until > 0.0:
+            # Lockout expired: reset attempts so the next single mistake doesn't immediately re-lock.
+            self.failed_attempts = 0
+            self.lockout_until = 0.0
+        return False
 
     def get_remaining_lockout_seconds(self) -> int:
-        return max(0, int(self.lockout_until - time.time()))
+        return max(0, int(self.lockout_until - time.monotonic()))
 
     def record_failed_attempt(self) -> None:
+        self.is_locked_out()  # clear expired lockout counter first
         self.failed_attempts += 1
         logger.warning("Keypad failed attempt %d/%d", self.failed_attempts, KEYPAD_MAX_ATTEMPTS)
         if self.failed_attempts >= KEYPAD_MAX_ATTEMPTS:
-            self.lockout_until = time.time() + KEYPAD_LOCKOUT_SECONDS
+            self.lockout_until = time.monotonic() + KEYPAD_LOCKOUT_SECONDS
             logger.error("Keypad locked out for %d seconds", KEYPAD_LOCKOUT_SECONDS)
 
     def reset_attempts(self) -> None:
@@ -67,11 +75,12 @@ class KeypadReader:
             return None
         for r_idx, r_pin in enumerate(KEYPAD_ROW_PINS):
             GPIO.output(r_pin, GPIO.HIGH)
+            time.sleep(0.001)
             for c_idx, c_pin in enumerate(KEYPAD_COL_PINS):
                 if GPIO.input(c_pin) == GPIO.HIGH:
                     time.sleep(0.05)
-                    release_deadline = time.time() + 1.0
-                    while GPIO.input(c_pin) == GPIO.HIGH and time.time() < release_deadline:
+                    release_deadline = time.monotonic() + 1.0
+                    while GPIO.input(c_pin) == GPIO.HIGH and time.monotonic() < release_deadline:
                         time.sleep(0.01)
                     time.sleep(0.03)
                     GPIO.output(r_pin, GPIO.LOW)
@@ -85,6 +94,7 @@ class KeypadReader:
         max_digits: int = 6,
         mock_input: Optional[str] = None,
         initial_digits: str = "",
+        on_change=None,
     ) -> Optional[str]:
         """Read digits until '#' or `max_digits`; '*' deletes. None on timeout/lockout/empty."""
         if self.is_locked_out():
@@ -93,17 +103,23 @@ class KeypadReader:
             return mock_input or initial_digits or MOCK_DEFAULT_PIN
 
         buffer: List[str] = [ch for ch in initial_digits if ch.isdigit()][:max_digits]
+        if on_change and buffer:
+            on_change("".join(buffer))
         submitted = len(buffer) >= max_digits
-        deadline = time.time() + timeout
-        while len(buffer) < max_digits and time.time() < deadline and not self.is_locked_out():
+        deadline = time.monotonic() + timeout
+        while len(buffer) < max_digits and time.monotonic() < deadline and not self.is_locked_out():
             key = self.scan_single_key()
             if key == SUBMIT_KEY:
                 submitted = True
                 break
             if key == BACKSPACE_KEY and buffer:
                 buffer.pop()
+                if on_change:
+                    on_change("".join(buffer))
             elif key and key.isdigit():
                 buffer.append(key)
+                if on_change:
+                    on_change("".join(buffer))
                 if len(buffer) >= max_digits:
                     submitted = True
                     break
@@ -115,8 +131,8 @@ class KeypadReader:
     def wait_for_close_key(self, timeout: float = 15.0, close_key: str = "C") -> bool:
         if self.mock_mode:
             return True
-        deadline = time.time() + max(0.1, timeout)
-        while time.time() < deadline:
+        deadline = time.monotonic() + max(0.1, timeout)
+        while time.monotonic() < deadline:
             if self.scan_single_key() == close_key:
                 return True
             time.sleep(0.06)

@@ -69,12 +69,15 @@ def register_order(
     screenshot_url: Optional[str] = None,
 ) -> Tuple[Order, bool]:
     """Create a REGISTERED order, or refresh one that is still REGISTERED. Returns (order, created)."""
-    order = db.query(Order).filter(Order.tracking_number == tracking_number).first()
+    normalized_tracking = tracking_number.strip().upper()
+    order = db.query(Order).filter(Order.tracking_number == normalized_tracking).first()
     created = order is None
     if created:
-        order = Order(tracking_number=tracking_number, status=OrderStatus.REGISTERED, screenshot_url=screenshot_url)
+        order = Order(tracking_number=normalized_tracking, status=OrderStatus.REGISTERED, screenshot_url=screenshot_url)
         db.add(order)
     elif order.status != OrderStatus.REGISTERED:
+        raise OrderAlreadyProcessed(order)
+    elif order.user_id != user.id:
         raise OrderAlreadyProcessed(order)
     order.user_id = user.id
     order.order_code = order_code
@@ -122,8 +125,8 @@ def allocate_locker(db: Session, order: Order) -> Optional[Locker]:
             return locker
 
     empty = db.query(Locker).filter(Locker.status == LockerStatus.EMPTY).order_by(Locker.locker_number).all()
-    # An EMPTY flag can be stale (e.g. after maintenance), so check for other users' parcels too.
-    return next((l for l in empty if not _has_other_user_parcel(db, l, order.user_id)), None)
+    # Only STORED parcels physically occupy an EMPTY locker; abandoned REGISTERED scans must not block it.
+    return next((l for l in empty if not _has_other_user_parcel(db, l, order.user_id, (OrderStatus.STORED,))), None)
 
 
 def verify_package(db: Session, req: PackageVerificationRequest) -> PackageVerificationResponse:
@@ -188,6 +191,12 @@ def confirm_deposit(db: Session, req: DepositConfirmationRequest) -> Optional[De
     locker = db.query(Locker).filter(Locker.locker_number == req.locker_number).first()
     if not order or not locker or order.status != OrderStatus.REGISTERED:
         return None
+    if locker.status == LockerStatus.MAINTENANCE:
+        return None
+    if order.locker_id is not None and order.locker_id != locker.id:
+        return None
+    if _has_other_user_parcel(db, locker, order.user_id, (OrderStatus.STORED,)):
+        return None
 
     if req.empty_distance_cm and req.empty_distance_cm > 0 and locker.status == LockerStatus.EMPTY:
         locker.empty_distance_cm = req.empty_distance_cm
@@ -210,7 +219,7 @@ def confirm_deposit(db: Session, req: DepositConfirmationRequest) -> Optional[De
     distance_text = f"{req.distance_cm:.1f}cm" if req.distance_cm is not None else "n/a"
     _log(db, AccessAction.DOOR_OPEN,
          f"Parcel stored in Locker #{locker.locker_number}. HC-SR04: {distance_text} "
-         f"(reference {reference_cm:.1f}cm), OTP: {otp_code}", locker, order)
+         f"(reference {reference_cm:.1f}cm), OTP issued", locker, order)
     if not parcel_detected:
         _log(db, AccessAction.SENSOR_CHECK_FAIL,
              f"HC-SR04 saw no change: {distance_text} vs reference {reference_cm:.1f}cm", locker, order)
@@ -232,8 +241,14 @@ def authorize_pickup(
 ) -> OtpVerificationResponse:
     """Authorize locker unlock without finalizing COLLECTED until Edge confirms parcel removal."""
     locker = order.locker
-    locker_number = locker.locker_number if locker else None
-    same_locker = [o for o in candidates if locker is None or o.locker_id == locker.id]
+    if locker is None:
+        return OtpVerificationResponse(valid=False, message="Đơn hàng chưa được gắn ngăn tủ hợp lệ.")
+    if locker.status == LockerStatus.MAINTENANCE:
+        return OtpVerificationResponse(
+            valid=False, message=f"Ngăn số {locker.locker_number} đang bảo trì. Vui lòng liên hệ quản trị viên."
+        )
+    locker_number = locker.locker_number
+    same_locker = [o for o in candidates if o.locker_id == locker.id]
     labels = ", ".join(_label(o) for o in same_locker)
     _log(
         db,
@@ -315,7 +330,8 @@ def confirm_pickup(db: Session, req: PickupConfirmationRequest) -> Optional[Pick
         Order.locker_id == locker.id, Order.status == OrderStatus.STORED, ~Order.id.in_(ids)
     ).count()
     if remaining == 0:
-        locker.status = LockerStatus.EMPTY
+        if locker.status != LockerStatus.MAINTENANCE:
+            locker.status = LockerStatus.EMPTY
         locker.current_distance_cm = locker.empty_distance_cm or DEFAULT_EMPTY_DISTANCE_CM
 
     _log(
@@ -397,22 +413,29 @@ def verify_face(db: Session, model_id: str, probes: List, user_id: Optional[int]
             best_user_id,
             FACE_MATCH_THRESHOLD,
         )
+        _log(db, AccessAction.OTP_FAIL, f"Face ID no match (best_score={best_score:.3f})")
+        db.commit()
         return OtpVerificationResponse(message="Không nhận diện được khuôn mặt phù hợp.")
 
     scored.sort(key=lambda item: item[0], reverse=True)
-    for score, user in scored:
-        stored = (
-            db.query(Order)
-            .filter(Order.user_id == user.id, Order.status == OrderStatus.STORED, Order.locker_id.isnot(None))
-            .order_by(Order.id)
-            .all()
-        )
-        for order in stored:
-            if order.locker and not _has_other_user_parcel(db, order.locker, user.id, (OrderStatus.STORED,)):
-                logger.info("Face ID matched user #%d (score %.3f) -> locker #%d", user.id, score, order.locker.locker_number)
-                return authorize_pickup(db, order, stored, verified_message=f"Face ID ({user.full_name})")
+    # Only authorize the highest-scoring identity (never fall through to a second user's locker).
+    score, user = scored[0]
+    stored = (
+        db.query(Order)
+        .filter(Order.user_id == user.id, Order.status == OrderStatus.STORED, Order.locker_id.isnot(None))
+        .order_by(Order.id)
+        .all()
+    )
+    for order in stored:
+        if (
+            order.locker
+            and order.locker.status != LockerStatus.MAINTENANCE
+            and not _has_other_user_parcel(db, order.locker, user.id, (OrderStatus.STORED,))
+        ):
+            logger.info("Face ID matched user #%d (score %.3f) -> locker #%d", user.id, score, order.locker.locker_number)
+            return authorize_pickup(db, order, stored, verified_message=f"Face ID ({user.full_name})")
 
-    return OtpVerificationResponse(message=f"Xin chào {scored[0][1].full_name}, hiện không có kiện hàng nào trong tủ.")
+    return OtpVerificationResponse(message=f"Xin chào {user.full_name}, hiện không có kiện hàng nào trong tủ.")
 
 
 # ---------------------------------------------------------------- user notifications

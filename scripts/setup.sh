@@ -32,7 +32,7 @@ in_repo() { apt-cache show "$1" 2>/dev/null | grep -q '^Package:'; }
 is_pi() { grep -qi raspberry /proc/device-tree/model 2>/dev/null; }
 
 echo "[1/6] Gói hệ thống"
-PKGS=(git git-lfs curl openssl xauth python3-pip python3-venv python3-dev libzbar-dev python3-opencv
+PKGS=(git git-lfs curl openssl rsync xauth python3-pip python3-venv python3-dev libzbar-dev python3-opencv
       libopenjp2-7 libjpeg-dev zlib1g-dev tesseract-ocr tesseract-ocr-vie i2c-tools python3-smbus)
 # Mỗi nhóm: chọn gói đầu tiên có trong kho (tên gói khác nhau giữa Bookworm và Trixie).
 ALTERNATIVES=("libzbar0t64 libzbar0" "libopenblas-dev libatlas-base-dev" "libtiff-dev libtiff6 libtiff5"
@@ -88,7 +88,7 @@ if $FORCE_PIP || [ "$(cat "$MARKER" 2>/dev/null)" != "$HASH" ]; then
     if python3 -c "import cv2; assert hasattr(cv2, 'FaceDetectorYN') and hasattr(cv2, 'FaceRecognizerSF')" >/dev/null 2>&1; then
         TMP_REQ="$(mktemp)"
         trap 'rm -f "$TMP_REQ"' EXIT
-        grep -vi '^opencv-python-headless' "${REQS[0]}" "${REQS[1]}" | grep -v '^[[:space:]]*$' | grep -v '^[[:space:]]*#' > "$TMP_REQ"
+        grep -h -vi '^opencv-python-headless' "${REQS[0]}" "${REQS[1]}" | grep -v '^[[:space:]]*$' | grep -v '^[[:space:]]*#' > "$TMP_REQ"
         pip install --upgrade-strategy only-if-needed -r "$TMP_REQ"
         pip uninstall -y opencv-python-headless >/dev/null 2>&1 || true
         rm -f "$TMP_REQ"
@@ -144,5 +144,5 @@ else
     fi
 fi
 
-chmod +x "$ROOT/run_all.sh" "$ROOT/scripts"/*.sh
+chmod +x "$ROOT/run_all.sh" "$ROOT/scripts"/*.sh "$ROOT/ota/install_systemd.sh"
 echo "Hoàn tất. Chạy: ./run_all.sh   (hoặc ./run_all.sh --mock nếu chưa cắm phần cứng)"

@@ -1,6 +1,7 @@
 """LCD 1602 (HD44780 over I2C PCF8574, 4-bit mode) and buzzer feedback."""
 import time
 import logging
+import unicodedata
 from typing import Any, Optional
 
 from edge.config import (
@@ -22,7 +23,7 @@ try:
 except (ImportError, RuntimeError):
     SMBUS_AVAILABLE = False
 
-HARDWARE_AVAILABLE = RPI_GPIO_AVAILABLE and SMBUS_AVAILABLE
+HARDWARE_AVAILABLE = RPI_GPIO_AVAILABLE or SMBUS_AVAILABLE
 
 LCD_CHR = 1           # RS=1: character data
 LCD_CMD = 0           # RS=0: command
@@ -73,9 +74,12 @@ class IndicatorController:
                 self._bus = None
 
     def _init_lcd(self):
-        # 0x33/0x32: enter 4-bit mode, 0x06: cursor increment, 0x0C: display on,
-        # 0x28: 2 lines 5x8 font, 0x01: clear
-        for cmd in (0x33, 0x32, 0x06, 0x0C, 0x28, 0x01):
+        # HD44780 4-bit initialization with power-on settle delays (>4.1ms after 0x33)
+        self._write_byte(0x33, LCD_CMD)
+        time.sleep(0.005)
+        self._write_byte(0x32, LCD_CMD)
+        time.sleep(0.001)
+        for cmd in (0x06, 0x0C, 0x28, 0x01):
             self._write_byte(cmd, LCD_CMD)
         time.sleep(0.002)
 
@@ -121,9 +125,16 @@ class IndicatorController:
         logger.warning("Buzzer ALARM triggered (%d cycles)!", cycles)
         self.beep(duration=0.12, count=cycles, pause=0.06)
 
+    @staticmethod
+    def _to_lcd_ascii(text: str) -> str:
+        """Convert Vietnamese/Unicode strings to printable ASCII for HD44780 LCD."""
+        replaced = (text or "").replace("đ", "d").replace("Đ", "D")
+        normalized = unicodedata.normalize("NFKD", replaced)
+        return "".join(ch if 32 <= ord(ch) <= 126 else "" for ch in normalized)
+
     def display_message(self, line1: str, line2: str = ""):
-        l1 = (line1[:LCD_COLS]).ljust(LCD_COLS)
-        l2 = (line2[:LCD_COLS]).ljust(LCD_COLS)
+        l1 = (self._to_lcd_ascii(line1)[:LCD_COLS]).ljust(LCD_COLS)
+        l2 = (self._to_lcd_ascii(line2)[:LCD_COLS]).ljust(LCD_COLS)
         self.last_displayed = (l1, l2)
 
         logger.info("[LCD Display] | %s | %s |", l1.strip(), l2.strip())
@@ -165,3 +176,11 @@ class IndicatorController:
         if not self.mock_mode and RPI_GPIO_AVAILABLE:
             GPIO.output(BUZZER_PIN, GPIO.LOW if BUZZER_ACTIVE_HIGH else GPIO.HIGH)
         self.clear()
+        if self._bus is not None:
+            close_fn = getattr(self._bus, "close", None)
+            if callable(close_fn):
+                try:
+                    close_fn()
+                except Exception:
+                    pass
+            self._bus = None

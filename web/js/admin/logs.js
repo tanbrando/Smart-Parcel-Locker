@@ -14,7 +14,7 @@
         (l) => `
           <tr>
             <td class="text-muted" style="font-size:0.82rem; white-space:nowrap;">${formatShortDateTime(l.created_at)}</td>
-            <td><span class="pill-badge ${l.action}">${l.action}</span></td>
+            <td><span class="pill-badge ${escapeHtml(l.action)}">${escapeHtml(l.action)}</span></td>
             <td>${l.locker ? `#${l.locker.locker_number}` : "-"}</td>
             <td>${l.order_id ? `#${l.order_id}` : "-"}</td>
             <td class="cell-truncate" title="${escapeHtml(l.details)}">${escapeHtml(l.details || "-")}</td>

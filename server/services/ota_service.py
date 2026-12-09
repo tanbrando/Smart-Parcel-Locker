@@ -46,7 +46,7 @@ def get_ota_signing_key() -> str:
         return settings.SECRET_KEY
     except Exception:
         secret_env = os.getenv("SECRET_KEY", "").strip()
-        return secret_env or "smart-parcel-locker-ota-default-key"
+        return secret_env or "supersecretkey-smart-parcel-locker-change-in-production"
 
 
 def get_ota_agent_key() -> str:
@@ -140,6 +140,8 @@ def validate_zip_archive(
             if "manifest.json" in zf.namelist():
                 raw_manifest = zf.read("manifest.json").decode("utf-8")
                 manifest = json.loads(raw_manifest)
+                if not isinstance(manifest, dict):
+                    return False, "manifest.json phải là JSON object hợp lệ.", {}
                 manifest_ver = str(manifest.get("version", "")).strip()
                 if expected_version and manifest_ver and manifest_ver != expected_version:
                     return (

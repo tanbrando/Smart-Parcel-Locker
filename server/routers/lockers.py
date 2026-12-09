@@ -26,7 +26,8 @@ def list_lockers(db: Session = Depends(get_db)):
 @router.get("/logs", response_model=List[AccessLogResponse])
 @router.get("/admin/logs", response_model=List[AccessLogResponse])
 def get_access_logs(limit: int = 50, db: Session = Depends(get_db)):
-    return db.query(AccessLog).order_by(AccessLog.created_at.desc()).limit(limit).all()
+    clamped = max(1, min(limit, 200))
+    return db.query(AccessLog).order_by(AccessLog.created_at.desc()).limit(clamped).all()
 
 
 @router.get("/{locker_number}", response_model=LockerInfo)

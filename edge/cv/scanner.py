@@ -108,12 +108,20 @@ class PackageScanner:
                 # pyrefly: ignore[missing-import]
                 from picamera2 import Picamera2
                 if self._picam2 is None:
-                    self._picam2 = Picamera2()
-                    config = self._picam2.create_preview_configuration(
-                        main={"size": (CAMERA_FRAME_WIDTH, CAMERA_FRAME_HEIGHT), "format": "RGB888"}
-                    )
-                    self._picam2.configure(config)
-                    self._picam2.start()
+                    cam = Picamera2()
+                    try:
+                        config = cam.create_preview_configuration(
+                            main={"size": (CAMERA_FRAME_WIDTH, CAMERA_FRAME_HEIGHT), "format": "RGB888"}
+                        )
+                        cam.configure(config)
+                        cam.start()
+                        self._picam2 = cam
+                    except Exception:
+                        try:
+                            cam.close()
+                        except Exception:
+                            pass
+                        raise
                     logger.info("Opened Raspberry Pi CSI camera via Picamera2.")
                     return
             except Exception as exc:
@@ -305,10 +313,8 @@ class PackageScanner:
         # Live Raspberry Pi CSI / USB camera mode
         self._open_camera()
         if self._picam2 is None and (self._cap is None or not self._cap.isOpened()):
-            logger.warning("Failed to open physical camera on Raspberry Pi. Falling back to test image / mock.")
-            if os.path.exists(self.test_image_path):
-                return self.scan_from_image(self.test_image_path)
-            return MOCK_SCAN_VALID_SPX
+            logger.error("Failed to open physical camera on Raspberry Pi.")
+            return ScanResult(error_code="CAMERA_ERROR", confidence=0.0)
 
         preview_active = self.show_preview and can_show_gui()
         if self.show_preview and not preview_active:

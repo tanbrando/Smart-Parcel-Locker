@@ -290,6 +290,24 @@ class OTAAgent:
                 return False
         return True
 
+    def _check_edge_service_active(self) -> bool:
+        """When running under real systemd, verify smart-locker-edge.service is also active."""
+        if self._restart_fn is not None:
+            return True
+        edge_managed = any("smart-locker-edge.service" in cmd for cmd in self.restart_commands)
+        if not edge_managed:
+            return True
+        try:
+            res = subprocess.run(
+                ["systemctl", "is-active", "--quiet", "smart-locker-edge.service"],
+                shell=False,
+                capture_output=True,
+                timeout=5,
+            )
+            return res.returncode == 0
+        except OSError:
+            return True
+
     def _verify_health(self, expected_version: str) -> bool:
         if self._health_check_fn is not None:
             return bool(self._health_check_fn(expected_version, self.health_timeout_sec))
@@ -301,9 +319,12 @@ class OTAAgent:
                     data = resp.json()
                     running_ver = str(data.get("version", "")).strip()
                     if data.get("status") == "ok" and running_ver == expected_version:
-                        logger.info("Health check PASSED: running version %s", running_ver)
-                        return True
-                    logger.info("Health check waiting: got version=%s, expected=%s", running_ver, expected_version)
+                        if self._check_edge_service_active():
+                            logger.info("Health check PASSED: running version %s", running_ver)
+                            return True
+                        logger.info("Server OK (v%s), waiting for smart-locker-edge.service...", running_ver)
+                    else:
+                        logger.info("Health check waiting: got version=%s, expected=%s", running_ver, expected_version)
             except Exception:
                 pass
             time.sleep(1.5)
@@ -455,6 +476,7 @@ class OTAAgent:
                 except Exception:
                     pass
 
+            auto_rollback_err: Optional[Exception] = None
             if state.get("step") in ("RESTARTING", "HEALTH_CHECK") and prev_release_dir and prev_release_dir.is_dir():
                 logger.warning("Initiating automatic rollback to %s...", prev_release_dir)
                 try:
@@ -473,13 +495,18 @@ class OTAAgent:
                     )
                     return "ROLLED_BACK"
                 except Exception as rb_exc:
+                    auto_rollback_err = rb_exc
                     logger.critical("Auto-rollback failed: %s", rb_exc)
 
             # Cleanup partial extraction if failed before switching
             if state.get("step") in ("DOWNLOADING", "VERIFYING", "INSTALLING") and new_release_dir.exists():
                 shutil.rmtree(new_release_dir, ignore_errors=True)
             self._clear_state()
-            self.report_status(job_id, "FAILED", 100, f"Cập nhật thất bại (bản cũ vẫn giữ nguyên): {exc}")
+            if auto_rollback_err is not None:
+                fail_msg = f"Cập nhật thất bại ({exc}) và auto-rollback cũng lỗi ({auto_rollback_err}). Cần kiểm tra Pi."
+            else:
+                fail_msg = f"Cập nhật thất bại (bản cũ vẫn giữ nguyên): {exc}"
+            self.report_status(job_id, "FAILED", 100, fail_msg)
             return "FAILED"
         finally:
             if zip_path and zip_path.is_file():
@@ -500,15 +527,36 @@ class OTAAgent:
             msg = f"Không tìm thấy thư mục release cũ v{target_version} trên Pi để rollback."
             self.report_status(job_id, "FAILED", 100, msg)
             return "FAILED"
+        if prev_release_dir and target_dir.resolve() == prev_release_dir.resolve():
+            msg = f"Hệ thống đang chạy sẵn v{target_version}, không cần rollback."
+            self.report_status(job_id, "FAILED", 100, msg)
+            return "FAILED"
 
         try:
+            self._save_state(
+                {
+                    "job_id": job_id,
+                    "step": "RESTARTING",
+                    "target_version": target_version,
+                    "previous_dir": str(prev_release_dir) if prev_release_dir else None,
+                }
+            )
             self.report_status(job_id, "RESTARTING", 50, f"Đang rollback symlink về v{target_version}...")
             self.switch_current_symlink(target_dir)
             if not self._restart_services():
                 raise RuntimeError("Lỗi khởi động lại dịch vụ khi rollback.")
+            self._save_state(
+                {
+                    "job_id": job_id,
+                    "step": "HEALTH_CHECK",
+                    "target_version": target_version,
+                    "previous_dir": str(prev_release_dir) if prev_release_dir else None,
+                }
+            )
             self.report_status(job_id, "HEALTH_CHECK", 85, f"Đang kiểm tra /health bản v{target_version}...")
             if not self._verify_health(target_version):
                 raise RuntimeError(f"Health check thất bại sau khi rollback về v{target_version}.")
+            self._clear_state()
             self.report_status(job_id, "ROLLED_BACK", 100, f"Đã rollback thành công về v{target_version}.")
             return "ROLLED_BACK"
         except Exception as exc:
@@ -519,6 +567,7 @@ class OTAAgent:
                     self._restart_services()
                 except Exception:
                     pass
+            self._clear_state()
             self.report_status(job_id, "FAILED", 100, f"Rollback thất bại: {exc}")
             return "FAILED"
 

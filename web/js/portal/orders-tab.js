@@ -30,7 +30,10 @@ window.PortalOrdersTab = (() => {
 
   function copyOtp(otpCode) {
     if (navigator.clipboard && navigator.clipboard.writeText) {
-      navigator.clipboard.writeText(otpCode).then(() => toast(`Đã sao chép OTP ${otpCode}`));
+      navigator.clipboard
+        .writeText(otpCode)
+        .then(() => toast(`Đã sao chép OTP ${otpCode}`))
+        .catch(() => toast(`OTP: ${otpCode}`));
     } else {
       toast(`OTP: ${otpCode}`);
     }

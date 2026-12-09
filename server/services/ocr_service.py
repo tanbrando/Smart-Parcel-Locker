@@ -31,11 +31,14 @@ class ScreenshotOcrService:
                 logger.debug("Screenshot OCR failed: %s", exc)
 
         tracking = ocr.get("tracking_number") or _search(TRACKING_RE, filename)
+        if tracking:
+            tracking = tracking.strip().upper()
         order_code = _search(ORDER_CODE_RE, filename)
         weight = DEFAULT_WEIGHT_GRAMS
         if not tracking:
-            # Demo fallback: stable across restarts for the same input.
-            digest = str(zlib.crc32(filename.encode() or image_bytes[:30]))
+            # Demo fallback: stable across restarts for the same image content + filename.
+            seed = (image_bytes[:4096] + b"|" + filename.encode("utf-8", errors="ignore")) if image_bytes else filename.encode("utf-8", errors="ignore")
+            digest = f"{zlib.crc32(seed):010d}"
             tracking = f"SPXVN0{digest[:9]}"
             order_code = f"261024{digest[-6:]}"
             weight = 520

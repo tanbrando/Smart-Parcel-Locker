@@ -52,18 +52,21 @@ def _lcd_hint(status: str) -> str:
 
 def _open_camera(stack: ExitStack):
     if USE_CSI_CAMERA:
-        from picamera2 import Picamera2
-
-        picam = stack.enter_context(Picamera2(CAMERA_INDEX))
-        picam.configure(picam.create_preview_configuration(main={"size": FACE_FRAME_SIZE, "format": "RGB888"}))
-        picam.start()
         try:
-            # AfMode=2 (Continuous) for Pi Camera Module 3; ignored on fixed-focus modules.
-            picam.set_controls({"AfMode": 2})
-        except Exception:
-            pass
-        time.sleep(CAMERA_WARMUP_SEC)
-        return PiCapture(picam)
+            from picamera2 import Picamera2
+
+            picam = stack.enter_context(Picamera2(CAMERA_INDEX))
+            picam.configure(picam.create_preview_configuration(main={"size": FACE_FRAME_SIZE, "format": "RGB888"}))
+            picam.start()
+            try:
+                # AfMode=2 (Continuous) for Pi Camera Module 3; ignored on fixed-focus modules.
+                picam.set_controls({"AfMode": 2})
+            except Exception:
+                pass
+            time.sleep(CAMERA_WARMUP_SEC)
+            return PiCapture(picam)
+        except Exception as exc:
+            logger.warning("Picamera2 unavailable for Face ID (%s), falling back to OpenCV VideoCapture.", exc)
     camera = cv2.VideoCapture(CAMERA_INDEX)
     stack.callback(camera.release)
     if not camera.isOpened():

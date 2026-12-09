@@ -49,6 +49,9 @@ def _resolve_uploader(db: Session, user_id: Optional[int]) -> User:
     return user
 
 
+MAX_SCREENSHOT_BYTES = 10 * 1024 * 1024  # 10 MB
+
+
 @router.post("/register-screenshot", response_model=ScreenshotRegisterResponse, status_code=status.HTTP_201_CREATED)
 def register_order_from_screenshot(
     image: UploadFile = File(...),
@@ -57,7 +60,10 @@ def register_order_from_screenshot(
     db: Session = Depends(get_db),
 ):
     user = _resolve_uploader(db, user_id)
-    parsed = ScreenshotOcrService.parse_screenshot(image.file.read(), filename=image.filename or "")
+    raw_bytes = image.file.read(MAX_SCREENSHOT_BYTES + 1)
+    if len(raw_bytes) > MAX_SCREENSHOT_BYTES:
+        raise HTTPException(status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, "Ảnh chụp màn hình vượt quá giới hạn 10 MB.")
+    parsed = ScreenshotOcrService.parse_screenshot(raw_bytes, filename=image.filename or "")
     weight = expected_weight if expected_weight is not None else parsed.get("expected_weight", 500)
     try:
         order, created = parcel_service.register_order(
@@ -66,7 +72,7 @@ def register_order_from_screenshot(
             parsed["tracking_number"],
             parsed.get("order_code"),
             weight,
-            screenshot_url=f"uploads/{image.filename}" if image.filename else None,
+            screenshot_url=None,
         )
     except parcel_service.OrderAlreadyProcessed as exc:
         raise HTTPException(
@@ -123,6 +129,10 @@ def create_user(
         require_admin(session=session, db=db)
 
     phone = payload.phone.strip()
+    if len(phone) < 4:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Số điện thoại phải có ít nhất 4 chữ số.")
+    if db.query(User.id).filter(User.phone == phone).first():
+        raise HTTPException(status.HTTP_409_CONFLICT, "Số điện thoại này đã được đăng ký.")
     user = User(
         full_name=payload.full_name.strip(),
         phone=phone,

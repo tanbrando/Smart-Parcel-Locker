@@ -8,6 +8,7 @@ from typing import Literal, Optional
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from server.core.deps import require_admin, require_ota_agent
@@ -211,9 +212,12 @@ async def upload_release(
     if db.query(SoftwareRelease).filter(SoftwareRelease.version == version).first():
         raise HTTPException(status.HTTP_409_CONFLICT, f"Phiên bản {version} đã tồn tại. Vui lòng tăng số phiên bản.")
 
-    DEFAULT_OTA_STORAGE_DIR.mkdir(parents=True, exist_ok=True)
+    storage_dir = DEFAULT_OTA_STORAGE_DIR
+    storage_dir.mkdir(parents=True, exist_ok=True)
+    # Resolve through shared/ota_storage symlink so file_path survives old release cleanup
+    resolved_storage_dir = storage_dir.resolve()
     filename = f"release-v{version}.zip"
-    target = DEFAULT_OTA_STORAGE_DIR / filename
+    target = resolved_storage_dir / filename
     size = await _save_upload(file, target)
 
     ok, reason, _manifest = validate_zip_archive(target, expected_version=version)
@@ -237,7 +241,12 @@ async def upload_release(
         action="OTA_UPLOAD",
         details=f"Admin {admin.full_name} tải lên gói OTA v{version} (sha256={sha256_hex[:12]}...)",
     ))
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        target.unlink(missing_ok=True)
+        raise HTTPException(status.HTTP_409_CONFLICT, f"Phiên bản {version} đã tồn tại. Vui lòng tăng số phiên bản.")
     db.refresh(release)
     logger.info("Uploaded OTA release v%s (%d bytes)", version, size)
     return _serialize_release(release)
@@ -296,6 +305,12 @@ def trigger_rollback(
         raise HTTPException(
             status.HTTP_400_BAD_REQUEST,
             "Phiên bản rollback phải theo định dạng SemVer hợp lệ (ví dụ: 1.0.0).",
+        )
+    current = get_current_app_version()
+    if target == current:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            f"Hệ thống đang chạy sẵn phiên bản v{current}. Hãy chọn phiên bản khác để rollback.",
         )
     return _create_job(db, admin, "ROLLBACK", target, None, "OTA_ROLLBACK_START")
 

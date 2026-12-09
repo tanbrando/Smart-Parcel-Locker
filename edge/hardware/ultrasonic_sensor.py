@@ -57,7 +57,7 @@ class UltrasonicSensor:
         GPIO.setup(self.trig_pin, GPIO.OUT)
         GPIO.output(self.trig_pin, False)
         for pin in self.echo_pins.values():
-            GPIO.setup(pin, GPIO.IN)
+            GPIO.setup(pin, GPIO.IN, pull_up_down=GPIO.PUD_DOWN)
         logger.info("Ultrasonic TRIG=%d, ECHO=%s", self.trig_pin, self.echo_pins)
         time.sleep(0.05)
 
@@ -83,6 +83,12 @@ class UltrasonicSensor:
             logger.error("No ECHO pin for locker %d", locker_id)
             return None
 
+        # Ensure ECHO line is LOW before triggering (avoid reading a stale/floating pulse)
+        if GPIO.input(echo) == 1:
+            if self._wait_echo(echo, 1, time.perf_counter() + ULTRASONIC_TIMEOUT_SEC) is None:
+                logger.warning("Ultrasonic ECHO stuck HIGH on locker %d", locker_id)
+                return None
+
         GPIO.output(self.trig_pin, True)
         time.sleep(0.00001)
         GPIO.output(self.trig_pin, False)
@@ -98,7 +104,7 @@ class UltrasonicSensor:
         return round(distance, 2) if low <= distance <= high else None
 
     def measure_distance_cm(
-        self, locker_id: int = 1, samples: int = ULTRASONIC_SAMPLE_COUNT, sample_delay_sec: float = 0.02
+        self, locker_id: int = 1, samples: int = ULTRASONIC_SAMPLE_COUNT, sample_delay_sec: float = 0.06
     ) -> Optional[float]:
         """Median of `samples` readings, or None if every reading failed."""
         readings: List[float] = []
@@ -106,7 +112,7 @@ class UltrasonicSensor:
             value = self._read_raw_cm(locker_id)
             if value is not None:
                 readings.append(value)
-            if sample_delay_sec > 0:
+            if sample_delay_sec > 0 and not self.mock_mode:
                 time.sleep(sample_delay_sec)
         if not readings:
             logger.warning("No valid ultrasonic readings for locker %d", locker_id)
@@ -134,13 +140,13 @@ class UltrasonicSensor:
         return fallback
 
     def capture_reference_baseline(self, locker_id: int = 1, samples: int = 5, force_measure: bool = False) -> float:
-        """Measure just before opening the door so a stacked parcel is detected by difference."""
+        """Measure just before opening the door so a stacked parcel is detected by difference.
+        Does NOT overwrite the persistent empty locker baseline in `self.baselines_cm`."""
         fallback = self.baselines_cm.get(locker_id, self.baseline_empty_cm)
         if self.mock_mode and not force_measure:
             return fallback
         distance = self.measure_distance_cm(locker_id, samples=samples)
         if distance:
-            self.baselines_cm[locker_id] = distance
             return distance
         return fallback
 
@@ -166,7 +172,7 @@ class UltrasonicSensor:
             time.sleep(0.01)
 
         occupied_votes = sum(votes)
-        occupied = occupied_votes >= len(votes) / 2
+        occupied = occupied_votes > len(votes) / 2
         agreeing = occupied_votes if occupied else len(votes) - occupied_votes
         confidence = round(agreeing / len(votes), 2)
         logger.info(

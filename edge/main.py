@@ -9,7 +9,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from edge.config import MOCK_HARDWARE, SERVER_API_URL  # noqa: E402
+from edge.config import MOCK_HARDWARE, SERVER_API_URL, validate_gpio_pinout  # noqa: E402
 from edge.core.fsm import LockerStateMachine  # noqa: E402
 from edge.hardware.gpio import GPIO  # noqa: E402
 
@@ -29,20 +29,24 @@ MOCK_MENU = """
   q  quit"""
 
 
-def install_signal_handlers(fsm: LockerStateMachine) -> None:
-    def shutdown(sig, _frame):
-        logger.info("Signal %s received, releasing hardware...", sig)
-        try:
-            fsm.indicators.cleanup()
-            fsm.lock.cleanup()
-            if GPIO is not None and not MOCK_HARDWARE:
-                GPIO.cleanup()
-        except Exception as exc:
-            logger.warning("GPIO cleanup error: %s", exc)
-        sys.exit(0)
+def install_signal_handlers() -> None:
+    """Raise KeyboardInterrupt on SIGTERM/SIGINT so cleanup runs safely on the main thread."""
+    def _request_shutdown(_sig, _frame):
+        raise KeyboardInterrupt()
 
-    signal.signal(signal.SIGINT, shutdown)
-    signal.signal(signal.SIGTERM, shutdown)
+    signal.signal(signal.SIGINT, _request_shutdown)
+    signal.signal(signal.SIGTERM, _request_shutdown)
+
+
+def cleanup_hardware(fsm: LockerStateMachine) -> None:
+    logger.info("Releasing hardware resources...")
+    try:
+        fsm.indicators.cleanup()
+        fsm.lock.cleanup()
+        if GPIO is not None and not MOCK_HARDWARE:
+            GPIO.cleanup()
+    except Exception as exc:
+        logger.warning("GPIO cleanup error: %s", exc)
 
 
 def run_mock_menu(fsm: LockerStateMachine) -> None:
@@ -96,14 +100,19 @@ def run_keypad_loop(fsm: LockerStateMachine) -> None:
 
 def main() -> None:
     logger.info("Smart Parcel Locker edge | mode=%s | server=%s", "MOCK" if MOCK_HARDWARE else "PI", SERVER_API_URL)
+    if not MOCK_HARDWARE:
+        validate_gpio_pinout()
+    install_signal_handlers()
     fsm = LockerStateMachine()
-    install_signal_handlers(fsm)
-    if fsm.api_client.check_health():
-        fsm.sync_baselines_from_server()
-    else:
-        logger.warning("Server unreachable at %s; using fallback BASELINE_EMPTY_CM.", SERVER_API_URL)
-    fsm.reset_to_idle()
-    (run_mock_menu if MOCK_HARDWARE else run_keypad_loop)(fsm)
+    try:
+        if fsm.api_client.check_health():
+            fsm.sync_baselines_from_server()
+        else:
+            logger.warning("Server unreachable at %s; using fallback BASELINE_EMPTY_CM.", SERVER_API_URL)
+        fsm.reset_to_idle()
+        (run_mock_menu if MOCK_HARDWARE else run_keypad_loop)(fsm)
+    finally:
+        cleanup_hardware(fsm)
 
 
 if __name__ == "__main__":

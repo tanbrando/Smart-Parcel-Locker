@@ -32,7 +32,18 @@ window.SmartApi = (() => {
     const res = await fetch(`${API_BASE}${path}`, { method, headers, body: payload });
     const text = await res.text();
     const isJson = (res.headers.get("content-type") || "").includes("application/json");
-    return { ok: res.ok, status: res.status, data: isJson && text ? JSON.parse(text) : text };
+    let data = text;
+    if (isJson && text) {
+      try {
+        data = JSON.parse(text);
+      } catch (_err) {
+        data = text;
+      }
+    }
+    if (res.status === 401 && token && !path.startsWith("/auth/login")) {
+      window.SmartAuth.logout();
+    }
+    return { ok: res.ok, status: res.status, data };
   }
 
   /** Resolves with the response body; throws an Error carrying .status and .data on non-2xx. */
