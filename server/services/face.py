@@ -8,7 +8,8 @@ from typing import Optional, Sequence
 
 from server.core.config import settings
 
-FACE_MATCH_THRESHOLD = 0.39  # cosine similarity for pickup and same-person enrollment checks (SFace default: 0.363)
+FACE_MATCH_THRESHOLD = 0.39  # cosine similarity for pickup matching (SFace default: 0.363)
+FACE_ENROLL_SAME_PERSON_THRESHOLD = 0.25  # looser threshold when comparing front vs left/right/up/down poses
 
 POSE_LABELS_VI = {
     "front": "Nhìn thẳng",
